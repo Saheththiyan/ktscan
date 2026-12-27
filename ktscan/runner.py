@@ -7,7 +7,7 @@ from dataclasses import replace
 import requests
 from PySide6.QtCore import QObject, Signal
 
-from . import screenshots, tools, zap
+from . import hub, screenshots, tools, zap
 from .checks import CHECKS, Context
 from .issues import EXPOSED
 from .lookup import Lookup
@@ -315,6 +315,24 @@ class SessionTest(ThreadJob):
         if abs(len(plain.content) - len(logged_in.content)) > 40:
             return "Session probably works: the page content differs when logged in."
         raise ScanError("No difference with or without this session. Try the URL of a page that needs login.")
+
+
+class HubJob(ThreadJob):
+    """Uploads a report to the hub, or only tests the connection if there is none."""
+
+    def __init__(self, server, token, scan_id=0, text=""):
+        super().__init__("hub", "Upload", scan_id)
+        self.server, self.token, self.text = server, token, text
+        self.address = ""  # of the report in the hub, once it is there
+
+    def work(self):
+        try:
+            if not self.text:
+                return f"Connected. Reports will be uploaded as {hub.check(self.server, self.token)}."
+            self.address = hub.upload(self.server, self.token, self.text)
+        except hub.HubError as error:
+            raise ScanError(str(error)) from None
+        return "Uploaded."
 
 
 class Runner(QObject):

@@ -1,15 +1,16 @@
 """Overview, History and Settings."""
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFormLayout, QGridLayout, QHBoxLayout,
                                QHeaderView, QInputDialog, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox,
                                QProgressBar, QSpinBox, QStyle, QTreeWidget, QTreeWidgetItem, QTreeWidgetItemIterator,
-                               QVBoxLayout)
+                               QVBoxLayout, QWidget)
 
 from ..db import ACCESS, DATA_DIR
 from ..db import STATUS as SAVED
 from ..report import count as counted
 from ..scoring import SEVERITIES, severity_for
-from .widgets import Badge, Card, Page, button, label, row, text_box
+from .widgets import Badge, Card, Page, button, label, row, scrolling, text_box
 
 STATUS = {"queued": "Waiting"} | SAVED  # only this window can see a scan that has not started
 
@@ -100,7 +101,7 @@ class OverviewPage(Page):
         self.status.style().polish(self.status)
 
 
-KIND, ID = Qt.ItemDataRole.UserRole, Qt.ItemDataRole.UserRole + 1
+KIND, ID, STATE = (Qt.ItemDataRole.UserRole + number for number in range(3))
 
 
 def key(item):
@@ -125,6 +126,7 @@ class FolderTree(QTreeWidget):
 class HistoryPage(Page):
     opened = Signal(int)
     deleted = Signal(list)  # scan ids
+    upload_wanted = Signal(int)
     folder_added = Signal(str, object)  # name, parent folder id or None
     folder_renamed = Signal(int, str)
     folder_deleted = Signal(int)
@@ -132,16 +134,16 @@ class HistoryPage(Page):
 
     def __init__(self):
         super().__init__("History")
-        self.folders = []
+        self.folders, self.uploading, self.address = [], False, ""
         self.empty = label("No scans yet.", "muted")
         self.tree = FolderTree()
         self.tree.setAccessibleName("Saved scans in folders")
-        self.tree.setHeaderLabels(["Target", "Started", "Issues", "Highest severity", "Status"])
+        self.tree.setHeaderLabels(["Target", "Started", "Issues", "Highest severity", "Status", "Uploaded"])
         header = self.tree.header()
         header.setStretchLastSection(False)
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-        for column, width in ((1, 170), (2, 80), (3, 140), (4, 130)):
+        for column, width in ((1, 165), (2, 65), (3, 130), (4, 115), (5, 140)):
             self.tree.setColumnWidth(column, width)
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.tree.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
@@ -159,8 +161,27 @@ class HistoryPage(Page):
         self.open_button = button("Open", lambda: self._open(self.tree.selectedItems()[0]), "primary")
         self.box.addWidget(self.empty)
         self.box.addWidget(self.tree, 1)
+        self.upload_button = button("Upload", lambda: self.upload_wanted.emit(self.tree.selectedItems()[0].data(0, ID)),
+                                    tip="Sends this report and its screenshots to your KTScan Hub. Uploading again "
+                                        "updates it there and keeps its statuses and notes.")
         self.box.addLayout(row(self.new_button, self.rename_button, self.move_button, None, self.delete_button,
-                               self.open_button))
+                               self.upload_button, self.open_button))
+        self.upload_note = label("", "muted", wrap=True)
+        self.show_button = button("Show in the hub", lambda: QDesktopServices.openUrl(QUrl(self.address)))
+        line = row(self.upload_note, self.show_button)
+        line.setStretch(0, 1)
+        self.box.addLayout(line)
+        self.say("")
+
+    def say(self, text, name="muted", uploading=False, address=""):
+        """Show how the upload is going, and where the report is once it is done."""
+        self.uploading, self.address = uploading, address
+        self.upload_note.setText(text)
+        self.upload_note.setObjectName(name)
+        self.upload_note.style().polish(self.upload_note)
+        self.upload_note.setVisible(bool(text))
+        self.show_button.setVisible(bool(address))
+        self._sync()
 
     def _items(self):
         iterator = QTreeWidgetItemIterator(self.tree)
@@ -186,9 +207,10 @@ class HistoryPage(Page):
         for scan in scans:
             worst = severity_for(scan["top_score"]) if scan["issues"] else "None"
             item = QTreeWidgetItem([scan["url"], scan["authorised_at"], str(scan["issues"]), worst,
-                                    STATUS[scan["status"]]])
+                                    STATUS[scan["status"]], scan["uploaded_at"][:16]])
             item.setData(0, KIND, "scan")
             item.setData(0, ID, scan["id"])
+            item.setData(0, STATE, scan["status"])
             item.setToolTip(0, scan["url"])
             item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsDropEnabled)
             items.get(scan["folder_id"], top).addChild(item)
@@ -199,8 +221,11 @@ class HistoryPage(Page):
         self._sync()
 
     def _sync(self):
-        kinds = [item.data(0, KIND) for item in self.tree.selectedItems()]
+        items = self.tree.selectedItems()
+        kinds = [item.data(0, KIND) for item in items]
         self.open_button.setEnabled(kinds == ["scan"])
+        self.upload_button.setEnabled(kinds == ["scan"] and not self.uploading
+                                      and items[0].data(0, STATE) not in ("queued", "running"))
         self.rename_button.setEnabled(kinds == ["folder"])
         self.delete_button.setEnabled("scan" in kinds or len(kinds) == 1)
         self.move_button.setEnabled(bool(kinds))
@@ -272,6 +297,7 @@ class HistoryPage(Page):
 
 class SettingsPage(Page):
     changed = Signal()
+    test_wanted = Signal()
 
     def __init__(self, settings):
         super().__init__("Settings")
@@ -301,21 +327,51 @@ class SettingsPage(Page):
         card.box.addWidget(label("CVE lookups work without a key, but each new product takes about 6 seconds. A free key "
                                  "from nvd.nist.gov makes them faster. It is stored in this app's settings file.",
                                  "muted", wrap=True))
-        self.box.addWidget(card)
+        inside = QWidget()
+        column = QVBoxLayout(inside)
+        column.setContentsMargins(0, 0, 8, 0)
+        column.setSpacing(14)
+        column.addWidget(card)
+        hub, form = Card("KTScan Hub"), QFormLayout()
+        form.setSpacing(12)
+        self.hub_server = QLineEdit(settings.value("hub/server", ""), placeholderText="https://ktscan.example.com")
+        self.hub_token = QLineEdit(settings.value("hub/token", ""), placeholderText="ktscan_…")
+        self.hub_token.setEchoMode(QLineEdit.EchoMode.Password)
+        form.addRow("Address", self.hub_server)
+        form.addRow("Upload token", self.hub_token)
+        hub.box.addWidget(label("Optional. If your team runs a KTScan Hub, you can upload reports to it from History. Create "
+                                "the token on the Account page of the hub. It is stored in this app's settings file.",
+                                "muted", wrap=True))
+        hub.box.addLayout(form)
+        self.hub_test = button("Test connection", self.test_wanted.emit)
+        self.hub_note = label("", "muted", wrap=True)
+        line = row(self.hub_test, self.hub_note)
+        line.setStretch(1, 1)
+        hub.box.addLayout(line)
+        column.addWidget(hub)
         data = Card("Your data")
-        where = label(f"Scans and screenshots, including any secrets a site exposes, are stored only on this computer, in {DATA_DIR}. "
+        where = label(f"Scans and screenshots, including any secrets a site exposes, are stored on this computer, in {DATA_DIR}. "
+                      "They are sent to your KTScan Hub only when you press Upload. "
                       "Pasted cookies and login headers are never saved. Version checks send only product names and "
                       "versions to endoflife.date and the NVD, and WPScan, if you use it, sends the names of plugins and "
                       "themes to wpscan.com. This product uses the NVD API but is not endorsed or certified by the NVD.", "muted", wrap=True)
         where.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         data.box.addWidget(where)
-        self.box.addWidget(data)
-        self.box.addStretch()
+        column.addWidget(data)
+        column.addStretch()
+        self.box.addWidget(scrolling(inside), 1)
         self.theme.currentIndexChanged.connect(self._save)
         self.rate.valueChanged.connect(self._save)
         self.pages.valueChanged.connect(self._save)
         self.screenshots.toggled.connect(self._save)
-        self.nvd_key.editingFinished.connect(self._save)
+        for field in (self.nvd_key, self.hub_server, self.hub_token):
+            field.editingFinished.connect(self._save)
+
+    def say(self, text, name="muted"):
+        """Show how the connection test went."""
+        self.hub_note.setText(text)
+        self.hub_note.setObjectName(name)
+        self.hub_note.style().polish(self.hub_note)
 
     def _save(self):
         self.settings.setValue("theme", self.theme.currentData())
@@ -323,4 +379,6 @@ class SettingsPage(Page):
         self.settings.setValue("pages", self.pages.value())
         self.settings.setValue("screenshots", self.screenshots.isChecked())
         self.settings.setValue("nvd_key", self.nvd_key.text().strip())
+        self.settings.setValue("hub/server", self.hub_server.text().strip())
+        self.settings.setValue("hub/token", self.hub_token.text().strip())
         self.changed.emit()

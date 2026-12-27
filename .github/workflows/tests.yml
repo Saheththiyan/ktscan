@@ -19,7 +19,7 @@ jobs:
       - name: Test
         run: |
           PYTHON="${XDG_DATA_HOME:-$HOME/.local/share}/ktscan/venv/bin/python"
-          "$PYTHON" -m pip install -q pytest
+          "$PYTHON" -m pip install -q pytest -r server/requirements.txt
           "$PYTHON" -m pytest -q
   server:
     runs-on: ubuntu-latest

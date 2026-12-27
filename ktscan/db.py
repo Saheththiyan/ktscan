@@ -35,6 +35,7 @@ SCAN_COLUMNS = {
     "status": "TEXT NOT NULL DEFAULT ''",
     "folder_id": "INTEGER REFERENCES folders(id)",
     "coverage": "TEXT NOT NULL DEFAULT ''",  # JSON, as ChecksJob builds it; empty in scans made before it existed
+    "uploaded_at": "TEXT NOT NULL DEFAULT ''",  # the last time it was sent to the hub
 }
 PAGE_COLUMNS = {"access": "TEXT NOT NULL DEFAULT ''"}
 # How a page looks to a visitor who is not logged in. Empty means the scan had no login.
@@ -85,6 +86,10 @@ class Database:
     def set_status(self, scan_id, status):
         self.db.execute("UPDATE scans SET status = ? WHERE id = ?", (status, scan_id))
 
+    def set_uploaded(self, scan_id):
+        self.db.execute("UPDATE scans SET uploaded_at = ? WHERE id = ?",
+                        (datetime.now().isoformat(" ", "seconds"), scan_id))
+
     def set_coverage(self, scan_id, coverage):
         self.db.execute("UPDATE scans SET coverage = ? WHERE id = ?", (json.dumps(coverage), scan_id))
 
@@ -101,6 +106,15 @@ class Database:
 
     def folders(self):
         return self.db.execute("SELECT * FROM folders ORDER BY name COLLATE NOCASE").fetchall()
+
+    def folder_path(self, scan_id):
+        """The names of the folders that a scan is in, from the top down."""
+        folders, path = {f["id"]: f for f in self.folders()}, []
+        above = self.scan(scan_id)["folder_id"]
+        while above is not None:
+            path.insert(0, folders[above]["name"])
+            above = folders[above]["parent_id"]
+        return path
 
     def _names_in(self, parent_id, besides=None):
         return {f["name"].casefold() for f in self.folders() if f["parent_id"] == parent_id and f["id"] != besides}

@@ -110,9 +110,23 @@ KTScan opens the site in a real Chromium or Chrome window on an invisible screen
 
 Pages load content from other sites, such as fonts and scripts, as they would for a visitor. Requests that could change data, such as form submissions, are blocked. Screenshots need Xvfb and Chromium or Google Chrome, which `install.sh` adds, and do not work when the app runs as root. You can turn them off in **Settings**.
 
+## KTScan Hub
+
+KTScan Hub is an optional web app, in [`server/`](server), where a team keeps its reports. KTScan works without it, and nothing is uploaded by itself.
+
+1. On the hub, open **Account** and create an upload token.
+2. In KTScan, open **Settings**, enter the hub's address and the token, and press **Test connection**.
+3. In **History**, select a scan and press **Upload**.
+
+- An upload holds the whole report: its issues, its screenshots and the folder it is in.
+- Uploading a report again updates it on the hub and keeps the statuses and notes written there.
+- In the next scan of the same address, issues marked **Accepted risk** or **False positive** keep that mark and its notes. The mark is dropped, and the notes kept, if the issue now scores higher, or if the evidence of a false positive has changed.
+- Deleting a report in one place does not delete it in the other.
+- The address must start with `https://`, except for a hub on your own computer.
+
 ## Privacy
 
-There is no telemetry. Version lookups send only product names and versions to [endoflife.date](https://endoflife.date) and the [NVD](https://nvd.nist.gov), never the target address. The templates of nuclei come from GitHub. WPScan, if you use it, downloads its data from wpscan.org, and with an API key it sends the names of the plugins and themes it saw to wpscan.com. Scans and screenshots are stored only on your computer, in `~/.local/share/ktscan`.
+There is no telemetry. Version lookups send only product names and versions to [endoflife.date](https://endoflife.date) and the [NVD](https://nvd.nist.gov), never the target address. The templates of nuclei come from GitHub. WPScan, if you use it, downloads its data from wpscan.org, and with an API key it sends the names of the plugins and themes it saw to wpscan.com. Scans and screenshots are stored on your computer, in `~/.local/share/ktscan`, and leave it only if you upload a report to your own [KTScan Hub](#ktscan-hub).
 
 This product uses the NVD API but is not endorsed or certified by the NVD.
 

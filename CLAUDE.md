@@ -6,7 +6,7 @@ KTScan: a PySide6 desktop app (Kali/Ubuntu/Debian only) that crawls web targets,
 
 ## Status and workflow
 
-The agreed plan has five phases: 1 folders, 2 screenshots, 3 the web app (KTScan Hub), 4 upload from the desktop app to the hub, 5 internal hosting. Phases 1 to 3 and the optional extra tools are done and on `dev`. **Phase 4 is next.**
+The agreed plan has five phases: 1 folders, 2 screenshots, 3 the web app (KTScan Hub), 4 upload from the desktop app to the hub, 5 internal hosting. Phases 1 to 4 and the optional extra tools are done and on `dev`. **Phase 5 is next.**
 
 - Work on `dev`. `main` is what users install, so merge into it only when a release is wanted.
 - Commit and push only when asked.
@@ -14,7 +14,7 @@ The agreed plan has five phases: 1 folders, 2 screenshots, 3 the web app (KTScan
 ## Commands
 
 ```bash
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt -r server/requirements.txt pytest
 .venv/bin/python -m ktscan                                     # run the app from source
 QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest           # all tests
 QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest tests/test_core.py::test_name   # one test
@@ -54,7 +54,8 @@ Flow: `ui/window.py` → `runner.ChecksJob` (a `ThreadJob` on a daemon thread; `
 - **`screenshots.py`**: at most one PNG per finding, taken after the checks in `ChecksJob` (so not of what the extra tools find) or by `ScreenshotJob` (Retake). Playwright drives a real, headed system Chromium or Chrome on a private Xvfb screen, and `_photo` reads the whole window from Xvfb's framebuffer file. `_Camera.shoot` maps each kind to proof: `_window` (the page, or its source with the text selected and framed) or `_headers` (the real response, with the absent header marked). An image must add proof beyond the written evidence; if there is none, return `None`. Never draw imitation browser UI.
   - Network: `_fetch` answers the browser's requests through `ctx.client`, or for other hosts through a client without the pasted login. `_lockdown` blocks what routing misses (preconnect, WebRTC). On HTTPS the main page connects directly to the target, so that the address bar tells the truth. Only GET is allowed, and a public target cannot load private addresses.
   - Screenshots deliberately show secrets the site exposes, because the client must see them, but never the tester's own login.
-- **`report.py`**: HTML/JSON export, with screenshots embedded. `tool_results` lists what each extra tool found, by the `source` of the findings, for the report, the Tools page and the hub. Each report ends with a coverage section built from the `coverage` the job emits: what was checked, what was skipped (`ctx.skipped`, with reasons from `crawl.py`) and `ctx.gaps`, and a fixed "test by hand" list.
+- **`hub.py`**: uploads one report to the hub, only when the user presses Upload in History (`HubJob`). No Qt. HTTPS only, except to this computer, with the certificate checked and no redirects followed. It tests the token before it sends the report, because a server that refuses a large body hangs up before its answer is read.
+- **`report.py`**: HTML/JSON export, with screenshots embedded. `to_json` adds the folder only for uploads, because exported files go to clients. `tool_results` lists what each extra tool found, by the `source` of the findings, for the report, the Tools page and the hub. Each report ends with a coverage section built from the `coverage` the job emits: what was checked, what was skipped (`ctx.skipped`, with reasons from `crawl.py`) and `ctx.gaps`, and a fixed "test by hand" list.
 - **`zap.py`**: the optional deep scan (off by default, needs the `zaproxy` package; its tick is cleared when the address changes, because it can change data). It launches OWASP ZAP as a daemon and drives it over its API to send active attacks and submit forms, then turns ZAP's alerts into `zap-<pluginId>` findings (built directly, not via `issues.make`, so these kinds are not in `RULES`). ZAP sends its own requests, so the scope lock, rate limit and skip-list are re-applied inside ZAP in `_prepare`. Failure is logged, never raised, so the normal results still stand. Findings redact the session like every other check.
 - **`tools.py`**: the optional extra tools (port scan with RustScan and nmap, wafw00f, sslscan, nuclei, WPScan, ffuf; they run in the order of `TOOLS`), run inside a scan by `ChecksJob._run_tool` if they are ticked next to Scan, after the screenshots and before the deep scan. Their settings and results are on the Tools page (`ui/tools_page.py`). The user does not want permission ticks or confirmations before scans. No Qt. They send their own requests, so `commands` sets the scope and rate for each tool, `parse_flags` accepts only the flags in `TOOLS`, `read_words` drops risky words, and `stays_on_site` picks the nuclei templates, because nuclei itself lets a template contact other hosts or ports. `_execute` starts a tool with an empty environment and ends it on Stop or a crash. A login goes only into a private file. `_check_found` requests every guessed address again before it is listed, and leaves out those in `ctx.known`. `fit` leaves out nuclei's templates for the `SYSTEMS` that the site does not run. The user wants no repetition between tools: `runner._as_known` adds what a tool says about an exposed file to the issue that KTScan already has, and nuclei's exposure templates are one finding for each address. nuclei and WPScan have homes of their own in `DATA_DIR`. dirb was removed because it repeats ffuf; only its package is installed, for the wordlist. `nuclei-<template id>` kinds are not in `RULES`.
 - Exposed files (`checks/disclosure.py`) are looked for in the folders of every page found, at most `MAX_FOLDERS`; the rest is noted as a gap.
@@ -68,7 +69,9 @@ Django 5.2 with SQLite. It stores and shows reports; it never scans, and the des
 Models: `Report` (one scan, with its owner and folder path), `Issue` (one finding, with its screenshot as a PNG in the database, status and notes) and `Token`. `Report.load` checks everything first, then saves the report and its issues together or not at all.
 
 - Look up reports only through `Report.visible_to(user)`: administrators (`is_staff`) see all, members their own, and anything else answers 404. `LoginRequiredMiddleware` guards every page.
-- `Report.load` reads the desktop app's JSON export (`report.to_json`). `report.py` renders both exports and parts of the pages, so `report`, `db` and `scoring` must stay free of Qt.
+- `upload/` is the only page that takes a token, and a token opens nothing else. GET names its owner, POST saves a report of at most `report.MAX_UPLOAD`.
+- `Report.load` reads the desktop app's JSON export (`report.to_json`), and refuses with one of `NOT_A_REPORT` whatever `report.to_html` cannot show. The scan's `uid` names a report for each owner: loading it again updates the report, and its issues keep their ids, statuses and notes. Issues are matched by `PLACE`.
+- A new report takes over "accepted risk" and "false positive" marks, with their notes, from the owner's earlier scans of the same address (`Issue.continue_from`). An issue is open again if it scores higher, or if the evidence of a false positive changed, because that mark hides it. A fixed issue that is found again is open. `report.py` renders both exports and parts of the pages, so `report`, `db` and `scoring` must stay free of Qt.
 - Folders are a list of names on each report. They are arranged on the desktop, not here. Status and notes are edited here only, and false positives are left out of the HTML export.
 - Scanned text is hostile and screenshots hold live secrets: pages have no JavaScript, a strict CSP and `no-store`. The one exception is `copy.js`, allowed only on the page that shows a new token.
 - The dashboard answers "which sites need work now": each site once, by its latest finished scan, compared with the one before. A site is one address scanned by one person. Older reports must not count there. Nothing about it is stored.
@@ -78,9 +81,7 @@ Models: `Report` (one scan, with its owner and folder path), `Issue` (one findin
 - Accounts are disabled, never deleted. Upload tokens are stored as hashes, and are shown once.
 
 Still open:
-- Phase 4: nothing accepts tokens yet. The upload is one way, over HTTPS, and a token can do nothing else. Uploading a report again must keep the hub's statuses and notes, so reports need the desktop's scan `uid` here. `report.to_json` leaves out both the `uid` and the folder. Limit the size of uploads. `Report.load` does not check the shape of `coverage`, `technologies` and `pages`, which `report.py` relies on; `coverage` can also hold only `tools`. The README and Settings say that scans stay on this computer, which must then be changed.
-- Statuses and notes do not carry over to the next scan of the same site, so a false positive comes back as open.
-- Phase 5: Docker Compose behind Caddy, backups, VPN and certificate, a limit on password guessing, HSTS, and the static files. The database is not encrypted.
+- Phase 5: Docker Compose behind Caddy, backups, VPN, a setting for the desktop app to trust an internal certificate (it trusts only public ones now), the upload limit in Caddy, a limit on password guessing, HSTS, and the static files. The database is not encrypted.
 
 ## Adding a check
 
@@ -101,6 +102,7 @@ Rules:
 ## Tests
 
 - `tests/test_screenshots.py` and one test in `test_ui.py` need Xvfb, and Chromium or Google Chrome. Without them they fail, they are not skipped.
+- One test in `tests/test_hub.py` uploads from the window to a real running hub. It is skipped without Django.
 - `tests/test_tools.py` uses small stand-ins that print output like that of the real tools. The WPScan one was written from its source, not saved from a run. Each real tool also has a test, which is skipped if it is not installed.
 - Tests start local `http.server` handlers and never touch the internet.
 - `tests/conftest.py` autouse fixture redirects `db.DATA_DIR` to tmp and makes `lookup.requests.get` raise, so lookups are offline.

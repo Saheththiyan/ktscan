@@ -4,10 +4,10 @@ from PySide6.QtCore import QSettings, QSize, Qt, QTimer
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QFileDialog, QFrame, QHBoxLayout, QLineEdit,
                                QMainWindow, QStackedWidget, QVBoxLayout, QWidget)
 
-from .. import report, tools, zap
+from .. import hub, report, tools, zap
 from ..issues import Finding
 from ..net import MAX_TARGETS, Session, parse_target, parse_targets
-from ..runner import ChecksJob, Runner, ScreenshotJob, SessionTest, TemplatesJob
+from ..runner import ChecksJob, HubJob, Runner, ScreenshotJob, SessionTest, TemplatesJob
 from . import theme
 from .issues_page import IssuesPage
 from .pages import HistoryPage, OverviewPage, SettingsPage
@@ -24,6 +24,7 @@ class Window(QMainWindow):
         self.scan_id = None
         self.session_test = None
         self.retake = None
+        self.hub_test = self.upload = None
         self.setWindowTitle("KTScan")
         self.resize(1320, 840)
         self.setMinimumSize(1120, 680)
@@ -59,6 +60,8 @@ class Window(QMainWindow):
         self.issues.screenshot_removed.connect(self._remove_screenshot)
         self.history.opened.connect(self.open_scan)
         self.history.deleted.connect(self._delete_scans)
+        self.history.upload_wanted.connect(self._upload)
+        self.preferences.test_wanted.connect(self._test_hub)
         for signal, action in ((self.history.folder_added, self.db.add_folder),
                                (self.history.folder_renamed, self.db.rename_folder),
                                (self.history.folder_deleted, self.db.delete_folder),
@@ -406,10 +409,48 @@ class Window(QMainWindow):
                     return self._show_message(f"{path} already exists. Choose another name.")
             self.export_report(path)
 
+    def _report_of(self, scan_id):
+        return (self.db.scan(scan_id), self.db.findings(scan_id), self.db.technologies(scan_id), self.db.pages(scan_id),
+                self.db.screenshots(scan_id))
+
+    def _hub(self):
+        """The address and token of the hub. Raises ValueError with text fit for the UI."""
+        return hub.parse_server(self.preferences.hub_server.text()), hub.parse_token(self.preferences.hub_token.text())
+
+    def _test_hub(self):
+        try:
+            self.hub_test = HubJob(*self._hub())
+        except ValueError as error:
+            return self.preferences.say(str(error), "error")
+        self.preferences.hub_test.setEnabled(False)
+        self.preferences.say("Testing…")
+        self.hub_test.finished.connect(self._hub_tested)
+        self.hub_test.start()
+
+    def _hub_tested(self, status, message):
+        self.preferences.hub_test.setEnabled(True)
+        self.preferences.say(message, "good" if status == "done" else "error")
+
+    def _upload(self, scan_id):
+        try:
+            server = self._hub()
+        except ValueError as error:
+            return self.history.say(str(error), "error")
+        text = report.to_json(*self._report_of(scan_id), folder=self.db.folder_path(scan_id))
+        self.upload = HubJob(*server, scan_id, text)
+        self.history.say(f"Uploading the report on {self.db.scan(scan_id)['url']}…", uploading=True)
+        self.upload.finished.connect(self._uploaded)
+        self.upload.start()
+
+    def _uploaded(self, status, message):
+        if status == "done":
+            self.db.set_uploaded(self.upload.scan_id)
+            self._load_history()
+        self.history.say(message, "good" if status == "done" else "error", address=self.upload.address)
+
     def export_report(self, path):
         write = report.to_json if path.suffix.lower() == ".json" else report.to_html
-        text = write(self.db.scan(self.scan_id), self.db.findings(self.scan_id), self.db.technologies(self.scan_id),
-                     self.db.pages(self.scan_id), self.db.screenshots(self.scan_id))
+        text = write(*self._report_of(self.scan_id))
         try:
             path.write_text(text, encoding="utf-8")
         except OSError as error:

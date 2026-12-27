@@ -39,9 +39,10 @@ def test_folders():
         with pytest.raises(ValueError):
             bad()
     assert db.scan(scan)["folder_id"] == year  # a refused move changes nothing
+    assert db.folder_path(scan) == ["Client", "2026"]
     db.rename_folder(client, "client")
     db.delete_folder(client)
     assert [f["name"] for f in db.folders()] == ["2026", "2026 (2)"]
     assert db.scan(scan)["folder_id"] == year
     db.delete_folder(year)
-    assert db.scan(scan)["folder_id"] is None
+    assert db.scan(scan)["folder_id"] is None and db.folder_path(scan) == []
