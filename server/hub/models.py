@@ -56,7 +56,7 @@ class Report(models.Model):
     @classmethod
     def load(cls, owner, data, folder=None):
         """Save a report from the desktop app's JSON export. If this person already has a report of the same scan, it is
-        updated and keeps its statuses and notes, and its folder if none is given. Raises one of NOT_A_REPORT."""
+        updated and keeps its notes, and its folder if none is given. Raises one of NOT_A_REPORT."""
         report = cls(owner=owner, uid=data.get("uid"), folder=folder or [], url=data["target"], started=data["started"],
                      status=data["status"], coverage=data["coverage"], technologies=data["technologies"],
                      pages=data["pages"])
@@ -85,35 +85,34 @@ class Report(models.Model):
             if old:
                 report.pk = old.pk
                 report.folder = old.folder if folder is None else report.folder
-            marks = report._earlier_marks()
+            notes = report._earlier_notes()
             for place, issue in issues.items():
                 issue.pk = before.pop(place, None)
-                if not issue.pk and place in marks:
-                    issue.continue_from(marks[place])
+                if not issue.pk:
+                    issue.note = notes.get(place, "")
             report.save()
             Issue.objects.filter(pk__in=before.values()).delete()  # those that the scan no longer has
-            # An issue that is already here keeps its status and notes, as these are not among the updated fields.
+            # An issue that is already here keeps its notes, as they are not among the updated fields.
             Issue.objects.bulk_create(issues.values(), batch_size=50, update_conflicts=True, unique_fields=["pk"],
                                       update_fields=[*ISSUE_FIELDS, "screenshot"])
         return report
 
-    def _earlier_marks(self):
-        """Each issue that this person's earlier scans of the same site found, as the latest of them has it."""
+    def _earlier_notes(self):
+        """The notes on each issue that this person's earlier scans of the same address found, as the latest has them."""
         found = Issue.objects.filter(report__owner=self.owner, report__url=self.url, report__started__lte=self.started)
-        return {issue.place: issue for issue in found.exclude(report=self.pk).defer("screenshot").order_by(
-            "report__started", "report")}
+        return {tuple(place): note for note, *place in found.exclude(report=self.pk).order_by(
+            "report__started", "report").values_list("note", *PLACE)}
+
+    def scan_before(self):
+        """The finished scan of the same address by the same person that this one is compared with, or None."""
+        earlier = models.Q(started__lt=self.started) | models.Q(started=self.started, pk__lt=self.pk)
+        return Report.objects.filter(earlier, owner=self.owner_id, url=self.url).exclude(status__in=UNFINISHED).first()
 
 
 PLACE = ("kind", "url", "param")  # together these name an issue, in one scan and in the next
 
 
 class Issue(models.Model):
-    class State(models.TextChoices):
-        OPEN = "open", "Open"
-        FIXED = "fixed", "Fixed"
-        ACCEPTED = "accepted", "Accepted risk"
-        FALSE_POSITIVE = "false-positive", "False positive"
-
     report = models.ForeignKey(Report, models.CASCADE, related_name="issues")
     kind, title, category = models.TextField(), models.TextField(), models.TextField()
     url, param, evidence = models.TextField(), models.TextField(blank=True), models.TextField(blank=True)
@@ -123,9 +122,7 @@ class Issue(models.Model):
     severity = models.TextField(choices=[(name, name) for name in SEVERITIES])
     source = models.TextField()
     screenshot = models.BinaryField(null=True, blank=True)
-    # Written here, not on the desktop.
-    state = models.CharField("status", max_length=20, choices=State.choices, default=State.OPEN)
-    note = models.TextField("notes", blank=True, max_length=10_000)
+    note = models.TextField("notes", blank=True, max_length=10_000)  # written here, not on the desktop
 
     class Meta:
         ordering = ["-score", "title", "url"]
@@ -133,24 +130,6 @@ class Issue(models.Model):
     @property
     def place(self):
         return self.kind, self.url, self.param
-
-    @property
-    def _example(self):
-        """The evidence without the pages it was seen on (see each_page), because these differ from scan to scan."""
-        if not self.evidence.startswith("Seen on "):
-            return self.evidence
-        text = self.evidence.partition("\n")[2]
-        return text.rpartition("\n\nPages:\n")[0] or text
-
-    def continue_from(self, before):
-        """Take over what was decided about this issue in an earlier scan, unless it may no longer be right."""
-        if before.state not in (self.State.ACCEPTED, self.State.FALSE_POSITIVE):
-            return
-        self.note = before.note
-        # A false positive is hidden, so it must not hide something new that was found in the same place.
-        changed = before.state == self.State.FALSE_POSITIVE and self._example != before._example
-        if self.score <= before.score and not changed:
-            self.state = before.state
 
 
 class Token(models.Model):

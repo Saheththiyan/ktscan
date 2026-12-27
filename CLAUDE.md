@@ -66,13 +66,14 @@ Flow: `ui/window.py` → `runner.ChecksJob` (a `ThreadJob` on a daemon thread; `
 
 Django 5.2 with SQLite. It stores and shows reports; it never scans, and the desktop app works without it.
 
-Models: `Report` (one scan, with its owner and folder path), `Issue` (one finding, with its screenshot as a PNG in the database, status and notes) and `Token`. `Report.load` checks everything first, then saves the report and its issues together or not at all.
+Models: `Report` (one scan, with its owner and folder path), `Issue` (one finding, with its screenshot as a PNG in the database, and notes) and `Token`. `Report.load` checks everything first, then saves the report and its issues together or not at all.
 
 - Look up reports only through `Report.visible_to(user)`: administrators (`is_staff`) see all, members their own, and anything else answers 404. `LoginRequiredMiddleware` guards every page.
 - `upload/` is the only page that takes a token, and a token opens nothing else. GET names its owner, POST saves a report of at most `report.MAX_UPLOAD`.
-- `Report.load` reads the desktop app's JSON export (`report.to_json`), and refuses with one of `NOT_A_REPORT` whatever `report.to_html` cannot show. The scan's `uid` names a report for each owner: loading it again updates the report, and its issues keep their ids, statuses and notes. Issues are matched by `PLACE`.
-- A new report takes over "accepted risk" and "false positive" marks, with their notes, from the owner's earlier scans of the same address (`Issue.continue_from`). An issue is open again if it scores higher, or if the evidence of a false positive changed, because that mark hides it. A fixed issue that is found again is open. `report.py` renders both exports and parts of the pages, so `report`, `db` and `scoring` must stay free of Qt.
-- Folders are a list of names on each report. They are arranged on the desktop, not here. Status and notes are edited here only, and false positives are left out of the HTML export.
+- `Report.load` reads the desktop app's JSON export (`report.to_json`), and refuses with one of `NOT_A_REPORT` whatever `report.to_html` cannot show. The scan's `uid` names a report for each owner: loading it again updates the report, and its issues keep their ids and notes. Issues are matched by `PLACE`.
+- A report shows what changed since `Report.scan_before()`: the last finished scan of the same address by the same person. Issues are new, found before, or not found again (`views._compared`; the dashboard counts the same). Nothing about it is stored, and a missing issue is never called fixed. The user removed statuses (open, fixed, accepted, false positive) on purpose; there are only notes, which carry over to the next scan that finds the issue.
+- `report.py` renders both exports and parts of the pages, so `report`, `db` and `scoring` must stay free of Qt.
+- Folders are a list of names on each report. They are arranged on the desktop, not here. Notes are edited here only.
 - Scanned text is hostile and screenshots hold live secrets: pages have no JavaScript, a strict CSP and `no-store`. The one exception is `copy.js`, allowed only on the page that shows a new token.
 - The dashboard answers "which sites need work now": each site once, by its latest finished scan, compared with the one before. A site is one address scanned by one person. Older reports must not count there. Nothing about it is stored.
 - `DEBUG` stays off, also with `KTSCAN_HUB_DEV=1`. Every missing or forbidden page, admin pages included, gives the same 404, which says nothing about why. Errors go to the console.

@@ -163,7 +163,7 @@ class HistoryPage(Page):
         self.box.addWidget(self.tree, 1)
         self.upload_button = button("Upload", lambda: self.upload_wanted.emit(self.tree.selectedItems()[0].data(0, ID)),
                                     tip="Sends this report and its screenshots to your KTScan Hub. Uploading again "
-                                        "updates it there and keeps its statuses and notes.")
+                                        "updates it there and keeps its notes.")
         self.box.addLayout(row(self.new_button, self.rename_button, self.move_button, None, self.delete_button,
                                self.upload_button, self.open_button))
         self.upload_note = label("", "muted", wrap=True)

@@ -62,11 +62,11 @@ class HubTest(TestCase):
     def test_members_cannot_reach_the_reports_of_others(self):
         self.client.force_login(self.bob)
         for method, url in self.pages_of_the_report():
-            response = getattr(self.client, method)(url, {"state": "fixed"})
+            response = getattr(self.client, method)(url, {"note": "x"})
             self.assertEqual(response.status_code, 404, url)
             self.assertNotContains(response, "a.example", status_code=404)
         self.git.refresh_from_db()
-        self.assertEqual(self.git.state, "open")
+        self.assertEqual(self.git.note, "")
         for name in ("dashboard", "reports"):
             self.assertNotContains(self.client.get(reverse(name)), "a.example")
         self.assertNotContains(self.client.get("/reports/?q=git"), "a.example")
@@ -75,7 +75,7 @@ class HubTest(TestCase):
         for user in (self.ann, self.admin):  # the last of these pages deletes the report
             self.client.force_login(user)
             for method, url in self.pages_of_the_report()[:-1]:
-                self.assertIn(getattr(self.client, method)(url, {"state": "open"}).status_code, (200, 302), url)
+                self.assertIn(getattr(self.client, method)(url, {"note": "x"}).status_code, (200, 302), url)
         self.client.post(self.pages_of_the_report()[-1][1])
         self.assertFalse(Report.objects.exists() or Issue.objects.exists())
 
@@ -153,30 +153,23 @@ class HubTest(TestCase):
         self.client.force_login(self.ann)
         self.assertEqual([folder.name for folder in self.client.get("/reports/").context["top"].folders], ["Client"])
 
-    def test_review_is_kept_and_exported(self):
+    def test_notes_are_kept_and_exported(self):
         self.client.force_login(self.ann)
-        page, banner = reverse("report", args=[self.report.pk]), self.report.issues.get(kind="banner")
-        response = self.client.post(reverse("review", args=[self.git.pk]), {"state": "accepted", "note": f"Agreed {NASTY}"})
+        page = reverse("report", args=[self.report.pk])
+        response = self.client.post(reverse("review", args=[self.git.pk]), {"note": f"Agreed {NASTY}"})
         self.assertRedirects(response, f"{page}?open={self.git.pk}#issue-{self.git.pk}")
         self.assertContains(self.client.get(response.url), "<details class=\"card issue\" id=\"issue-%d\" open>" % self.git.pk)
-        self.client.post(reverse("review", args=[banner.pk]), {"state": "false-positive", "note": ""})
-        self.client.post(reverse("review", args=[banner.pk]), {"state": "nonsense", "note": "x"})
-        self.assertEqual({i.kind for i in self.client.get(page).context["issues"]}, {"exposed-git", "robots"})
-        self.assertEqual([i.kind for i in self.client.get(page + "?state=false-positive").context["issues"]], ["banner"])
-        self.assertEqual(self.client.get(page + "?state=nonsense").status_code, 404)
         html = self.client.get(reverse("export", args=[self.report.pk, "html"])).content.decode()
-        self.assertIn("Accepted risk<br>Agreed &lt;script&gt;", html)
-        self.assertIn("1 issue(s) judged to be false positives", html)
-        self.assertNotIn("Response header reveals", html)
+        self.assertIn("<strong>Notes:</strong> Agreed &lt;script&gt;", html)
+        self.assertEqual(html.count("Notes:"), 1)  # not on the issues without any
         data = self.client.get(reverse("export", args=[self.report.pk, "json"])).json()
-        self.assertEqual({i["kind"]: i["state"] for i in data["issues"]},
-                         {"exposed-git": "accepted", "banner": "false-positive", "robots": "open"})
+        self.assertEqual({i["kind"]: i["note"] for i in data["issues"]},
+                         {"exposed-git": f"Agreed {NASTY}", "banner": "", "robots": ""})
         original = exported()
         self.assertEqual({k: v for k, v in data.items() if k not in ("issues", "started", "uid")},
                          {k: v for k, v in original.items() if k not in ("issues", "started", "uid")})
         self.assertEqual(data["uid"], str(self.report.uid))
         self.assertEqual(data["issues"][0]["screenshot"], b64encode(PNG).decode())
-        self.assertFalse(self.client.get("/").context["urgent"])  # accepted, so no longer open
 
     def test_bad_reports_are_refused(self):
         def broken(**issue):
@@ -275,12 +268,12 @@ class HubTest(TestCase):
         self.client.force_login(self.ann)
         self.assertEqual(self.client.get("/reports/").status_code, 200)
 
-    def test_uploading_again_updates_the_report_and_keeps_the_review(self):
+    def test_uploading_again_updates_the_report_and_keeps_the_notes(self):
         data = exported()
         pk = self.send(data | {"folder": ["Old"]}).json()["id"]
         issues = {issue.kind: issue for issue in Report.objects.get(pk=pk).issues.all()}
-        for kind, state in (("exposed-git", "false-positive"), ("banner", "fixed")):
-            Issue.objects.filter(pk=issues[kind].pk).update(state=state, note=f"About {kind}")
+        for kind in ("exposed-git", "banner"):
+            Issue.objects.filter(pk=issues[kind].pk).update(note=f"About {kind}")
         extra = data["issues"][0] | {"param": "another"}
         robots = next(issue for issue in data["issues"] if issue["kind"] == "robots")
         for issue in data["issues"]:
@@ -292,36 +285,50 @@ class HubTest(TestCase):
         now = {(issue.kind, issue.param): issue for issue in report.issues.all()}
         self.assertEqual(len(now), 3)
         git, banner = now["exposed-git", NASTY], now["banner", ""]
-        self.assertEqual((git.pk, git.state, git.note, git.evidence, git.score),
-                         (issues["exposed-git"].pk, "false-positive", "About exposed-git", "changed", 9.9))
-        self.assertEqual((banner.pk, banner.state, banner.note), (issues["banner"].pk, "fixed", "About banner"))
-        self.assertEqual(now["exposed-git", "another"].state, "open")
+        self.assertEqual((git.pk, git.note, git.evidence, git.score),
+                         (issues["exposed-git"].pk, "About exposed-git", "changed", 9.9))
+        self.assertEqual((banner.pk, banner.note), (issues["banner"].pk, "About banner"))
+        self.assertEqual(now["exposed-git", "another"].note, "")
         self.assertEqual(Report.load(self.ann, data).folder, ["New"])  # a file says nothing about the folder
         # Someone who has the file cannot replace this report.
         self.assertNotEqual(self.send(data, Token.issue(self.bob, "laptop")).json()["id"], pk)
         self.assertEqual(Report.objects.filter(uid=data["uid"]).count(), 2)
 
-    def test_marks_carry_over_to_the_next_scan(self):
-        def scan(started, url="https://b.example/", owner=self.ann, without=(), **changes):
-            data = exported(url) | {"started": started}
-            data["issues"] = [i | changes.get(i["kind"].replace("-", "_"), {}) for i in data["issues"]
-                              if i["kind"] not in without]
+    def test_a_report_is_compared_with_the_scan_before(self):
+        def scan(started, kinds, status="done", url="https://b.example/", owner=self.ann):
+            data = exported(url) | {"started": started, "status": status}
+            data["issues"] = [issue for issue in data["issues"] if issue["kind"] in kinds]
             return Report.load(owner, data)
 
-        def marks(report):
-            return {issue.kind: (issue.state, issue.note) for issue in report.issues.all()}
-        seen = "Seen on {} of 9 pages. Example from the first:\nServer: x\n\nPages:\n{}"
-        first = scan("2026-01-01", banner={"evidence": seen.format(2, "a\nb")})
-        for kind, state in (("exposed-git", "accepted"), ("banner", "false-positive"), ("robots", "fixed")):
-            first.issues.filter(kind=kind).update(state=state, note=f"About {kind}")
-        kept = {"exposed-git": ("accepted", "About exposed-git"), "banner": ("false-positive", "About banner"),
-                "robots": ("open", "")}  # it was fixed and is back
-        self.assertEqual(marks(scan("2026-01-02", banner={"evidence": seen.format(3, "a\nb\nc")})), kept)
-        scan("2026-01-03", without=["exposed-git"])  # a scan that missed it does not make anyone decide again
-        self.assertEqual(marks(scan("2026-01-04", exposed_git={"evidence": "other"})), kept)
-        # Something worse, or something new behind a mark that hides it, has to be looked at again.
-        changed = marks(scan("2026-01-05", exposed_git={"score": 9.9}, banner={"evidence": "Server: y"}))
-        self.assertEqual(changed, {"exposed-git": ("open", "About exposed-git"), "banner": ("open", "About banner"),
-                                   "robots": ("open", "")})
-        for other in (scan("2025-01-01"), scan("2026-02-01", "https://c.example/"), scan("2026-02-01", owner=self.bob)):
-            self.assertEqual({state for state, _ in marks(other).values()}, {"open"})
+        def groups(report):
+            url = reverse("report", args=[report.pk])
+            return {name: [issue.kind for issue in self.client.get(f"{url}?show={name}").context["issues"]]
+                    for name, *_ in self.client.get(url).context["filters"]}
+        self.client.force_login(self.ann)
+        first = scan("2026-01-01", ["exposed-git", "banner"])
+        first.issues.filter(kind="exposed-git").update(note="Told the client")
+        first.issues.filter(kind="banner").update(note="Known")
+        self.assertEqual(groups(first), {"": ["exposed-git", "banner"]})
+        self.assertEqual(self.client.get(f"/reports/{first.pk}/?show=gone").status_code, 404)
+        self.assertContains(self.client.get(f"/reports/{first.pk}/"), "no earlier finished scan")
+        # None of these count: another address, another person, a scan that did not finish, and a later one.
+        scan("2026-01-02", ["robots"], url="https://c.example/")
+        scan("2026-01-02", ["robots"], owner=self.bob)
+        stopped = scan("2026-01-02", [], "stopped")
+        second = scan("2026-01-03", ["banner", "robots"])
+        scan("2026-01-04", ["robots"])
+        self.assertEqual(groups(second), {"": ["banner", "robots"], "new": ["robots"], "same": ["banner"],
+                                          "gone": ["exposed-git"]})
+        page = self.client.get(f"/reports/{second.pk}/?show=gone")
+        old = first.issues.get(kind="exposed-git")
+        self.assertContains(page, "Told the client")
+        self.assertContains(page, f"/reports/{first.pk}/?open={old.pk}#issue-{old.pk}")
+        self.assertNotContains(page, "<textarea")  # it belongs to the earlier report
+        self.assertNotContains(page, "<script")
+        self.assertContains(self.client.get(f"/reports/{stopped.pk}/?show=gone"), "because it did not finish")
+        self.assertEqual({i.kind: i.note for i in second.issues.all()}, {"banner": "Known", "robots": ""})
+        # Notes last through a scan that did not find the issue.
+        self.assertEqual(scan("2026-01-05", ["exposed-git"]).issues.get().note, "Told the client")
+        response = self.client.post(reverse("review", args=[second.issues.get(kind="robots").pk]),
+                                    {"note": "x", "showing": "new"})
+        self.assertIn(f"/reports/{second.pk}/?show=new&open=", response.url)

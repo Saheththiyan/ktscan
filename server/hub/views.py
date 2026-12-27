@@ -21,10 +21,7 @@ from ktscan.scoring import SEVERITIES, severity_for
 
 from .forms import IssueForm, PersonForm, TokenForm
 from .middleware import POLICY
-from .models import ISSUE_FIELDS, NOT_A_REPORT, UNFINISHED, Issue, Report, Token
-
-State = Issue.State
-REAL = ~Q(issues__state=State.FALSE_POSITIVE)
+from .models import ISSUE_FIELDS, NOT_A_REPORT, PLACE, UNFINISHED, Issue, Report, Token
 
 
 def _issues(user):
@@ -34,7 +31,7 @@ def _issues(user):
 def _listed(user):
     """Reports with what a list shows about each."""
     found = Report.visible_to(user).select_related("owner").defer("coverage", "technologies", "pages").annotate(
-        open=Count("issues", filter=Q(issues__state=State.OPEN)), top=Max("issues__score", filter=REAL)).order_by(
+        found=Count("issues"), top=Max("issues__score")).order_by(
         *Report._meta.ordering)  # counting drops the usual order
     for report in found:
         report.severity = severity_for(report.top or 0)
@@ -52,17 +49,16 @@ def dashboard(request):
     # The latest scan and the one before it. A scan that did not finish is used only if there is no other.
     sites = [[r for r in found if r.status not in UNFINISHED][:2] or found[:1] for found in scans.values()]
     issues = {report.pk: {} for pair in sites for report in pair}
-    for pk, severity, state, *place in Issue.objects.filter(report__in=issues).values_list(
-            "report", "severity", "state", "kind", "url", "param"):
-        issues[pk][tuple(place)] = severity, state
+    for pk, severity, *place in Issue.objects.filter(report__in=issues).values_list("report", "severity", *PLACE):
+        issues[pk][tuple(place)] = severity
     for latest, *before in sites:
         now, old = issues[latest.pk], issues[before[0].pk] if before else {}
-        is_open = [severity for severity, state in now.values() if state == State.OPEN]
-        latest.counts = [(severity, is_open.count(severity)) for severity in SEVERITIES]
-        latest.urgent = "Critical" in is_open or "High" in is_open
+        found = list(now.values())
+        latest.counts = [(severity, found.count(severity)) for severity in SEVERITIES]
+        latest.urgent = "Critical" in found or "High" in found
         latest.compared = bool(before)
-        latest.new = sum(place not in old and state == State.OPEN for place, (_, state) in now.items()) if before else 0
-        latest.gone = sum(place not in now and state != State.FALSE_POSITIVE for place, (_, state) in old.items())
+        latest.new = len(now.keys() - old.keys()) if before else 0
+        latest.gone = len(old.keys() - now.keys())
     latest = sorted((pair[0] for pair in sites), key=lambda r: [count for _, count in r.counts], reverse=True)
     return render(request, "hub/dashboard.html", {
         "sites": latest, "urgent": [r for r in latest if r.urgent], "others": [r for r in latest if not r.urgent],
@@ -103,23 +99,41 @@ def reports(request):
     return render(request, "hub/reports.html", {"top": top, "wanted": wanted, "total": len(found)})
 
 
+def _compared(found):
+    """The issues of a report by how they differ from the scan before, as {name in the address: issues}, and that scan."""
+    def issues(report):
+        return {issue.place: issue for issue in report.issues.defer("screenshot").annotate(
+            pictured=Q(screenshot__isnull=False))}
+    now, before = issues(found), found.scan_before()
+    groups = {"": list(now.values())}
+    if before:
+        old = issues(before)
+        groups |= {"new": [issue for place, issue in now.items() if place not in old],
+                   "same": [issue for place, issue in now.items() if place in old],
+                   "gone": [issue for place, issue in old.items() if place not in now]}
+    for name in ("new", "gone"):
+        for issue in groups.get(name, []):
+            issue.change = name
+    return groups, before
+
+
 def report(request, pk):
     found = get_object_or_404(Report.visible_to(request.user).select_related("owner"), pk=pk)
-    issues = list(found.issues.defer("screenshot").annotate(pictured=Q(screenshot__isnull=False)))
-    state = request.GET.get("state", "")
-    if state not in ("", *State.values):
+    groups, before = _compared(found)
+    show = request.GET.get("show", "")
+    if show not in groups:
         raise Http404
-    filters = [("", "All but false positives", sum(i.state != State.FALSE_POSITIVE for i in issues))]
-    filters += [(value, label, sum(i.state == value for i in issues)) for value, label in State.choices]
-    shown = [i for i in issues if (i.state == state if state else i.state != State.FALSE_POSITIVE)]
+    names = {"": "All", "new": "New", "same": "Found before", "gone": "Not found again"}
+    shown = groups[show]
     for issue in shown:  # these functions escape everything that came from the scanned site
         issue.evidence_html = mark_safe(shared.evidence_html({"kind": issue.kind, "evidence": issue.evidence}))
         issue.opened = str(issue.pk) == request.GET.get("open")
     return render(request, "hub/report.html", {
-        "report": found, "issues": shown, "filters": filters, "state": state, "states": State.choices,
+        "report": found, "issues": shown, "show": show, "before": before,
+        "filters": [(name, names[name], len(issues)) for name, issues in groups.items()],
         "counts": [(severity, shared.count([vars(i) for i in shown], severity)) for severity in SEVERITIES],
         "coverage": mark_safe(shared.coverage_html(found.scan)),
-        "tools": mark_safe(shared.tools_html(found.scan, [vars(i) for i in issues if i.state != State.FALSE_POSITIVE])),
+        "tools": mark_safe(shared.tools_html(found.scan, [vars(i) for i in groups[""]])),
         "pages": mark_safe(shared.pages_html(found.pages))})
 
 
@@ -132,15 +146,14 @@ def delete_report(request, pk):
 
 
 def export(request, pk, kind):
-    """The same files as the desktop app writes, with the status and notes. False positives stay out of the HTML."""
+    """The same files as the desktop app writes, with the notes."""
     found = get_object_or_404(Report.visible_to(request.user), pk=pk)
-    issues = list(found.issues.values("id", *ISSUE_FIELDS, "state", "note"))
+    issues = list(found.issues.values("id", *ISSUE_FIELDS, "note"))
     images = dict(found.issues.filter(screenshot__isnull=False).values_list("pk", "screenshot"))
     if kind == "json":
         text = shared.to_json(found.scan, issues, found.technologies, found.pages, images)
     elif kind == "html":
-        real = [i | {"state": State(i["state"]).label} for i in issues if i["state"] != State.FALSE_POSITIVE]
-        text = shared.to_html(found.scan, real, found.technologies, found.pages, images, len(issues) - len(real))
+        text = shared.to_html(found.scan, issues, found.technologies, found.pages, images)
     else:
         raise Http404
     return HttpResponse(text, content_type={"json": "application/json", "html": "text/html; charset=utf-8"}[kind],
@@ -153,11 +166,11 @@ def review(request, pk):
     form = IssueForm(request.POST, instance=issue)
     if form.is_valid():
         form.save()
-        messages.success(request, f"Saved. “{issue.title}” is marked: {issue.get_state_display()}.")
+        messages.success(request, f"Saved the notes on “{issue.title}”.")
     else:
         messages.error(request, "Not saved. " + " ".join(text for texts in form.errors.values() for text in texts))
-    state = request.POST.get("showing", "")
-    query = ({"state": state} if state in State.values else {}) | {"open": issue.pk}
+    show = request.POST.get("showing", "")
+    query = ({"show": show} if show in ("new", "same") else {}) | {"open": issue.pk}
     return redirect(f"{reverse('report', args=[issue.report_id])}?{urlencode(query)}#issue-{issue.pk}")
 
 

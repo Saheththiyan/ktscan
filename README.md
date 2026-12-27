@@ -119,8 +119,9 @@ KTScan Hub is an optional web app, in [`server/`](server), where a team keeps it
 3. In **History**, select a scan and press **Upload**.
 
 - An upload holds the whole report: its issues, its screenshots and the folder it is in.
-- Uploading a report again updates it on the hub and keeps the statuses and notes written there.
-- In the next scan of the same address, issues marked **Accepted risk** or **False positive** keep that mark and its notes. The mark is dropped, and the notes kept, if the issue now scores higher, or if the evidence of a false positive has changed.
+- Uploading a report again updates it on the hub and keeps the notes written there.
+- Each report is compared with your last finished scan of the same address before it. It shows which issues are new, which were found before, and which were not found again. Not found does not prove fixed: the scan may have looked in fewer places.
+- Notes on an issue carry over to the next scan that finds it.
 - Deleting a report in one place does not delete it in the other.
 - The address must start with `https://`, except for a hub on your own computer.
 

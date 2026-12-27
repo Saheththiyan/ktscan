@@ -79,9 +79,8 @@ def _issue(f, image):
     shot = (f'<img class=shot alt="Screenshot of the evidence" src="data:image/png;base64,{b64encode(image).decode()}">'
             if image else "")
     review = ""
-    if "state" in f.keys():  # only the web app keeps these
-        note = f"<br>{escape(f['note'])}" if f["note"] else ""
-        review = f"<p class=note><strong>Status:</strong> {escape(f['state'])}{note}</p>"
+    if "note" in f.keys() and f["note"]:  # only the web app keeps these
+        review = f"<p class=note><strong>Notes:</strong> {escape(f['note'])}</p>"
     return (f"<section class=issue>{badge(f['severity'], score)}<h3>{escape(f['title'])}</h3>"
             f"<p class=url>{escape(f['url'])}{param}</p><p class=muted>{meta}</p>"
             f"{evidence_html(f)}{shot}{review}"
@@ -179,12 +178,10 @@ def coverage_html(scan):
             + (f"<p>Addresses that were not checked:</p>{skipped}" if skipped else "") + manual)
 
 
-def to_html(scan, findings, technologies, pages, screenshots={}, false_positives=0):
+def to_html(scan, findings, technologies, pages, screenshots={}):
     """Everything from the scanned site is escaped, and its URLs are shown as text rather than links."""
     counts = " ".join(badge(s, f"{s} {count(findings, s)}") for s in SEVERITIES)
     tech = "".join(f"<li>{escape(t['name'])} {escape(t['version'])}</li>" for t in technologies)
-    removed = (f"<p class=muted>{false_positives} issue(s) judged to be false positives are not listed.</p>"
-               if false_positives else "")
     tools = tools_html(scan, findings)
     unfinished = ("<p><strong>This scan did not finish, so this report is incomplete.</strong></p>"
                   if scan["status"] in ("stopped", "failed") else "")
@@ -201,6 +198,6 @@ list does not mean the site is secure. Items marked Unconfirmed need checking by
 {f'<h2>Tool results</h2>{tools}' if tools else ''}
 <h2>Pages checked</h2>{pages_html(pages)}
 <h2>Coverage</h2>{coverage_html(scan)}
-<h2>Issues</h2>{removed}{''.join(_issue(f, screenshots.get(f['id'])) for f in findings) or '<p>No issues detected.</p>'}
+<h2>Issues</h2>{''.join(_issue(f, screenshots.get(f['id'])) for f in findings) or '<p>No issues detected.</p>'}
 </body></html>
 """

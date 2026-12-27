@@ -130,10 +130,10 @@ def test_upload_from_the_window_to_a_real_hub(window, real_hub):  # noqa: F811
 
     assert upload() == "Uploaded." and re.fullmatch(server + r"/reports/\d+/", history.address)
     assert db.scan(scan_id)["uploaded_at"] and not history.show_button.isHidden()
-    run("from hub.models import Issue; Issue.objects.update(state='accepted', note='Agreed')")
+    run("from hub.models import Issue; Issue.objects.update(note='Agreed')")
     address = history.address
     db.set_vector(db.findings(scan_id)[0]["id"], "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N")
     assert upload() == "Uploaded." and history.address == address
     saved = json.loads(run("import json; from hub.models import Issue; i = Issue.objects.get(); print(json.dumps("
-                           "[i.state, i.note, i.score, i.report.folder, bytes(i.screenshot).hex()]))"))
-    assert saved == ["accepted", "Agreed", 9.3, ["Client", "2026"], PNG.hex()]
+                           "[i.note, i.score, i.report.folder, bytes(i.screenshot).hex()]))"))
+    assert saved == ["Agreed", 9.3, ["Client", "2026"], PNG.hex()]

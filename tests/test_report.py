@@ -26,15 +26,13 @@ def test_reports():
     assert "did not finish" in to_html(db.scan(scan_id), [], [], [])
 
 
-def test_review_from_the_web_app():
+def test_notes_from_the_web_app():
     db = Database(":memory:")
     scan_id = db.new_scan("https://a.example/")
     db.add_finding(scan_id, make("banner", "https://a.example/", "x", "test"))
-    findings = [dict(f) | {"state": "Accepted risk", "note": "Agreed <b>today</b>"} for f in db.findings(scan_id)]
-    page = to_html(db.scan(scan_id), findings, [], [], false_positives=2)
-    assert "Accepted risk<br>Agreed &lt;b&gt;today&lt;/b&gt;" in page and "2 issue(s) judged to be false" in page
-    page = to_html(db.scan(scan_id), db.findings(scan_id), [], [])
-    assert "Status:" not in page and "judged to be" not in page
+    findings = [dict(f) | {"note": "Agreed <b>today</b>"} for f in db.findings(scan_id)]
+    assert "<strong>Notes:</strong> Agreed &lt;b&gt;today&lt;/b&gt;" in to_html(db.scan(scan_id), findings, [], [])
+    assert "Notes:" not in to_html(db.scan(scan_id), db.findings(scan_id), [], [])
 
 
 def test_report_code_does_not_need_qt():
