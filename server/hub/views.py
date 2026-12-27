@@ -4,14 +4,16 @@ from functools import wraps
 
 from django.contrib import messages
 from django.contrib.auth import update_session_auth_hash
+from django.contrib.auth.decorators import login_not_required
 from django.contrib.auth.forms import PasswordChangeForm, SetPasswordForm
 from django.contrib.auth.models import User
 from django.db.models import Count, Max, Q
-from django.http import Http404, HttpResponse
+from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils.http import urlencode
 from django.utils.safestring import mark_safe
+from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 
 from ktscan import report as shared
@@ -19,7 +21,7 @@ from ktscan.scoring import SEVERITIES, severity_for
 
 from .forms import IssueForm, PersonForm, TokenForm
 from .middleware import POLICY
-from .models import ISSUE_FIELDS, UNFINISHED, Issue, Report, Token
+from .models import ISSUE_FIELDS, NOT_A_REPORT, UNFINISHED, Issue, Report, Token
 
 State = Issue.State
 REAL = ~Q(issues__state=State.FALSE_POSITIVE)
@@ -116,9 +118,8 @@ def report(request, pk):
     return render(request, "hub/report.html", {
         "report": found, "issues": shown, "filters": filters, "state": state, "states": State.choices,
         "counts": [(severity, shared.count([vars(i) for i in shown], severity)) for severity in SEVERITIES],
-        "coverage": mark_safe(shared.coverage_html({"coverage": json.dumps(found.coverage) if found.coverage else ""})),
-        "tools": mark_safe(shared.tools_html({"coverage": json.dumps(found.coverage) if found.coverage else ""},
-                                             [vars(i) for i in issues if i.state != State.FALSE_POSITIVE])),
+        "coverage": mark_safe(shared.coverage_html(found.scan)),
+        "tools": mark_safe(shared.tools_html(found.scan, [vars(i) for i in issues if i.state != State.FALSE_POSITIVE])),
         "pages": mark_safe(shared.pages_html(found.pages))})
 
 
@@ -135,13 +136,11 @@ def export(request, pk, kind):
     found = get_object_or_404(Report.visible_to(request.user), pk=pk)
     issues = list(found.issues.values("id", *ISSUE_FIELDS, "state", "note"))
     images = dict(found.issues.filter(screenshot__isnull=False).values_list("pk", "screenshot"))
-    scan = {"url": found.url, "authorised_at": found.started, "status": found.status,
-            "coverage": json.dumps(found.coverage) if found.coverage else ""}
     if kind == "json":
-        text = shared.to_json(scan, issues, found.technologies, found.pages, images)
+        text = shared.to_json(found.scan, issues, found.technologies, found.pages, images)
     elif kind == "html":
         real = [i | {"state": State(i["state"]).label} for i in issues if i["state"] != State.FALSE_POSITIVE]
-        text = shared.to_html(scan, real, found.technologies, found.pages, images, len(issues) - len(real))
+        text = shared.to_html(found.scan, real, found.technologies, found.pages, images, len(issues) - len(real))
     else:
         raise Http404
     return HttpResponse(text, content_type={"json": "application/json", "html": "text/html; charset=utf-8"}[kind],
@@ -165,6 +164,29 @@ def review(request, pk):
 def screenshot(request, pk):
     image = get_object_or_404(_issues(request.user).filter(screenshot__isnull=False), pk=pk).screenshot
     return HttpResponse(image, content_type="image/png")
+
+
+@csrf_exempt  # the token is not a cookie, so no other website can make a browser send it
+@login_not_required
+def upload(request):
+    """For the desktop app, and the only page that a token opens. GET tells whose token it is, so that the app can test
+    the connection. POST saves the report in the body."""
+    token = Token.sent_with(request)
+    if not token:
+        return JsonResponse({"error": "The token is not valid."}, status=401)
+    if request.method == "GET":
+        return JsonResponse({"user": token.owner.username})
+    if request.method != "POST":
+        raise Http404
+    body = request.read(shared.MAX_UPLOAD + 1)  # not request.body, which allows only 2.5 MB, as for all other pages
+    if len(body) > shared.MAX_UPLOAD:
+        return JsonResponse({"error": "The report is too large."}, status=413)
+    try:
+        data = json.loads(body)
+        found = Report.load(token.owner, data, data.get("folder"))
+    except NOT_A_REPORT:
+        return JsonResponse({"error": "This is not a report that this server can read."}, status=400)
+    return JsonResponse({"id": found.pk})
 
 
 # Accounts

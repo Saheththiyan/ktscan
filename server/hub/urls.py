@@ -14,6 +14,7 @@ urlpatterns = [
     path("reports/<int:pk>/", views.report, name="report"),
     path("reports/<int:pk>/delete/", views.delete_report, name="delete-report"),
     path("reports/<int:pk>/export.<str:kind>", views.export, name="export"),
+    path("upload/", views.upload, name="upload"),
     path("issues/<int:pk>/", views.review, name="review"),
     path("issues/<int:pk>/screenshot.png", views.screenshot, name="screenshot"),
     path("account/", views.account, name="account"),

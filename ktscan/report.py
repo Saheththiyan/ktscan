@@ -7,6 +7,8 @@ from html import escape
 from .db import ACCESS
 from .scoring import SEVERITIES, SEVERITY, severity_for, version_of
 
+MAX_UPLOAD = 100 * 1024 * 1024  # bytes of JSON, which the web app holds in memory
+
 STYLE = """
 body { font: 15px/1.5 system-ui, sans-serif; color: #17211e; max-width: 900px; margin: 40px auto; padding: 0 20px; }
 h1 { font-size: 26px; margin-bottom: 4px; } h2 { font-size: 19px; margin-top: 36px; } h3 { font-size: 16px; margin: 0; }
@@ -25,9 +27,11 @@ a { color: #0b6b5d; }
 """
 
 
-def to_json(scan, findings, technologies, pages, screenshots={}):
+def to_json(scan, findings, technologies, pages, screenshots={}, folder=None):
+    """The folder is only for uploads: exported files go to clients, who should not see how their scans are filed."""
     skip = ("id", "scan_id")
-    return json.dumps({
+    return json.dumps(({} if folder is None else {"folder": folder}) | {
+        "uid": scan["uid"] and str(scan["uid"]),
         "target": scan["url"], "started": scan["authorised_at"], "status": scan["status"],
         "technologies": [{k: t[k] for k in t.keys() if k not in skip} for t in technologies],
         "pages": [dict(page) for page in pages],

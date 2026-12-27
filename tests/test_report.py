@@ -21,6 +21,7 @@ def test_reports():
     parsed = json.loads(to_json(*data))
     assert parsed["issues"][0]["score"] == 8.7 and parsed["technologies"][0]["name"] == nasty
     assert "did not finish" not in page and parsed["status"] == "running"
+    assert parsed["uid"] == db.scan(scan_id)["uid"] and "folder" not in parsed  # exported files go to clients
     db.set_status(scan_id, "stopped")
     assert "did not finish" in to_html(db.scan(scan_id), [], [], [])
 

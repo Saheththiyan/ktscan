@@ -1,9 +1,9 @@
 import json
 import re
 from base64 import b64encode
+from unittest.mock import patch
 
 from django.contrib.auth.models import User
-from django.core.exceptions import ValidationError
 from django.core.management import CommandError, call_command
 from django.test import RequestFactory, TestCase
 from django.urls import reverse
@@ -13,7 +13,7 @@ from ktscan.db import Database
 from ktscan.issues import make
 from ktscan.report import to_json
 
-from .models import Issue, Report, Token
+from .models import MAX_DEPTH, NOT_A_REPORT, Issue, Report, Token
 
 NASTY = "<script>alert(1)</script>"
 PNG = b"\x89PNG\r\n\x1a\nnot really a picture"
@@ -172,8 +172,9 @@ class HubTest(TestCase):
         self.assertEqual({i["kind"]: i["state"] for i in data["issues"]},
                          {"exposed-git": "accepted", "banner": "false-positive", "robots": "open"})
         original = exported()
-        self.assertEqual({k: v for k, v in data.items() if k not in ("issues", "started")},
-                         {k: v for k, v in original.items() if k not in ("issues", "started")})
+        self.assertEqual({k: v for k, v in data.items() if k not in ("issues", "started", "uid")},
+                         {k: v for k, v in original.items() if k not in ("issues", "started", "uid")})
+        self.assertEqual(data["uid"], str(self.report.uid))
         self.assertEqual(data["issues"][0]["screenshot"], b64encode(PNG).decode())
         self.assertFalse(self.client.get("/").context["urgent"])  # accepted, so no longer open
 
@@ -183,8 +184,12 @@ class HubTest(TestCase):
             data["issues"][0] |= issue
             return data
         for data in ({}, {**exported(), "status": "odd"}, broken(severity="Huge"), broken(score="high"),
-                     broken(screenshot=b64encode(b"<svg>").decode()), broken(screenshot="?")):
-            with self.assertRaises((KeyError, ValueError, ValidationError)):
+                     broken(screenshot=b64encode(b"<svg>").decode()), broken(screenshot="?"), [], broken(score=99),
+                     broken(score=float("nan")), {**exported(), "uid": "x"}, {**exported(), "pages": [NASTY]},
+                     {**exported(), "technologies": [{}]}, {**exported(), "coverage": {"tools": 5}},
+                     {**exported(), "coverage": {"checks": []}},
+                     {**exported(), "issues": exported()["issues"][:1] * 2}):
+            with self.assertRaises(NOT_A_REPORT):
                 Report.load(self.ann, data)
         self.assertEqual(Report.objects.count(), 1)
         with self.assertRaises(CommandError):
@@ -231,3 +236,92 @@ class HubTest(TestCase):
         self.client.force_login(self.ann)
         self.client.post(reverse("revoke-token", args=[token.pk]))
         self.assertFalse(Token.objects.exists())
+
+    def send(self, data, secret=None, **headers):
+        """Upload like the desktop app: no login and no cookies, only a token."""
+        client = self.client_class(enforce_csrf_checks=True)
+        return client.post("/upload/", data if isinstance(data, bytes) else json.dumps(data), "application/json",
+                           headers={"Authorization": f"Bearer {secret or Token.issue(self.ann, 'laptop')}"} | headers)
+
+    def test_upload_needs_a_token_that_works(self):
+        data, secret = exported("https://new.example/"), Token.issue(self.bob, "laptop")
+        token = {"Authorization": f"Bearer {secret}"}
+        self.assertEqual(self.client.get("/upload/", headers=token).json(), {"user": "bob"})
+        self.assertEqual(self.client.put("/upload/", headers=token).status_code, 404)
+        self.assertRedirects(self.client.get("/", headers=token), "/login/?next=/")  # it opens nothing else
+        self.client.force_login(self.ann)
+        self.assertEqual(self.client.post("/upload/", data, "application/json").status_code, 401)  # nor does a login do
+        for header in (secret, f"Basic {secret}", "Bearer ", f"Bearer {secret}x", f"Bearer {Token.hash(secret)}"):
+            self.assertEqual(self.send(data, Authorization=header).status_code, 401, header)
+        User.objects.filter(pk=self.bob.pk).update(is_active=False)
+        self.assertEqual(self.send(data, secret).status_code, 401)
+        self.assertEqual(Report.objects.count(), 1)
+        User.objects.filter(pk=self.bob.pk).update(is_active=True)
+        found = Report.objects.get(pk=self.send(data | {"folder": ["Client", "2026"]}, secret).json()["id"])
+        self.assertEqual((found.owner, found.folder, found.issues.count()), (self.bob, ["Client", "2026"], 3))
+
+    def test_bad_uploads_are_refused(self):
+        deep = ["x"] * MAX_DEPTH
+        for data in (b"", b"{", b"\xff", b"[" * 100_000, [], {}, "x", exported() | {"folder": "Client"},
+                     exported() | {"folder": [1]}, exported() | {"folder": [*deep, "x"]}):
+            self.assertEqual(self.send(data).status_code, 400, str(data)[:80])
+        with patch("hub.views.shared.MAX_UPLOAD", 1000):
+            self.assertEqual(self.send(b" " * 1001).status_code, 413)
+        self.assertEqual(Report.objects.count(), 1)
+        self.assertEqual(self.send(exported() | {"folder": deep}).status_code, 200)
+        big = exported()  # over the 2.5 MB that Django allows by itself
+        big["issues"][0]["screenshot"] = b64encode(PNG + bytes(4_000_000)).decode()
+        self.assertEqual(self.send(big).status_code, 200)
+        self.client.force_login(self.ann)
+        self.assertEqual(self.client.get("/reports/").status_code, 200)
+
+    def test_uploading_again_updates_the_report_and_keeps_the_review(self):
+        data = exported()
+        pk = self.send(data | {"folder": ["Old"]}).json()["id"]
+        issues = {issue.kind: issue for issue in Report.objects.get(pk=pk).issues.all()}
+        for kind, state in (("exposed-git", "false-positive"), ("banner", "fixed")):
+            Issue.objects.filter(pk=issues[kind].pk).update(state=state, note=f"About {kind}")
+        extra = data["issues"][0] | {"param": "another"}
+        robots = next(issue for issue in data["issues"] if issue["kind"] == "robots")
+        for issue in data["issues"]:
+            issue |= {"evidence": "changed", "score": 9.9, "severity": "Critical"}
+        data["issues"] = [issue for issue in data["issues"] if issue is not robots] + [extra]
+        self.assertEqual(self.send(data | {"folder": ["New"], "status": "stopped"}).json()["id"], pk)
+        report = Report.objects.get(pk=pk)
+        self.assertEqual((report.folder, report.status), (["New"], "stopped"))
+        now = {(issue.kind, issue.param): issue for issue in report.issues.all()}
+        self.assertEqual(len(now), 3)
+        git, banner = now["exposed-git", NASTY], now["banner", ""]
+        self.assertEqual((git.pk, git.state, git.note, git.evidence, git.score),
+                         (issues["exposed-git"].pk, "false-positive", "About exposed-git", "changed", 9.9))
+        self.assertEqual((banner.pk, banner.state, banner.note), (issues["banner"].pk, "fixed", "About banner"))
+        self.assertEqual(now["exposed-git", "another"].state, "open")
+        self.assertEqual(Report.load(self.ann, data).folder, ["New"])  # a file says nothing about the folder
+        # Someone who has the file cannot replace this report.
+        self.assertNotEqual(self.send(data, Token.issue(self.bob, "laptop")).json()["id"], pk)
+        self.assertEqual(Report.objects.filter(uid=data["uid"]).count(), 2)
+
+    def test_marks_carry_over_to_the_next_scan(self):
+        def scan(started, url="https://b.example/", owner=self.ann, without=(), **changes):
+            data = exported(url) | {"started": started}
+            data["issues"] = [i | changes.get(i["kind"].replace("-", "_"), {}) for i in data["issues"]
+                              if i["kind"] not in without]
+            return Report.load(owner, data)
+
+        def marks(report):
+            return {issue.kind: (issue.state, issue.note) for issue in report.issues.all()}
+        seen = "Seen on {} of 9 pages. Example from the first:\nServer: x\n\nPages:\n{}"
+        first = scan("2026-01-01", banner={"evidence": seen.format(2, "a\nb")})
+        for kind, state in (("exposed-git", "accepted"), ("banner", "false-positive"), ("robots", "fixed")):
+            first.issues.filter(kind=kind).update(state=state, note=f"About {kind}")
+        kept = {"exposed-git": ("accepted", "About exposed-git"), "banner": ("false-positive", "About banner"),
+                "robots": ("open", "")}  # it was fixed and is back
+        self.assertEqual(marks(scan("2026-01-02", banner={"evidence": seen.format(3, "a\nb\nc")})), kept)
+        scan("2026-01-03", without=["exposed-git"])  # a scan that missed it does not make anyone decide again
+        self.assertEqual(marks(scan("2026-01-04", exposed_git={"evidence": "other"})), kept)
+        # Something worse, or something new behind a mark that hides it, has to be looked at again.
+        changed = marks(scan("2026-01-05", exposed_git={"score": 9.9}, banner={"evidence": "Server: y"}))
+        self.assertEqual(changed, {"exposed-git": ("open", "About exposed-git"), "banner": ("open", "About banner"),
+                                   "robots": ("open", "")})
+        for other in (scan("2025-01-01"), scan("2026-02-01", "https://c.example/"), scan("2026-02-01", owner=self.bob)):
+            self.assertEqual({state for state, _ in marks(other).values()}, {"open"})

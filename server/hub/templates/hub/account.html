@@ -4,8 +4,8 @@
 <div class="row"><pre class="secret grow" id="token">{{ secret }}</pre><button class="primary" id="copy" hidden>Copy token</button></div>
 <script src="{% static 'hub/copy.js' %}" defer></script></div>{% endif %}
 <div class="columns"><section><h2>Upload tokens</h2>
-<p class="muted">The desktop app will use a token to upload your reports. A token can do nothing else. Make one for each computer, and
-revoke it if that computer is lost.</p>
+<p class="muted">The desktop app uses a token to upload your reports. A token can do nothing else. Paste it in the app under Settings.
+Make one for each computer, and revoke it if that computer is lost.</p>
 {% if tokens %}<div class="card scroll"><table><thead><tr><th>Computer</th><th>Created</th><th></th></tr></thead><tbody>
 {% for item in tokens %}<tr><td>{{ item.name }}</td><td>{{ item.created|date:"j M Y" }}</td><td>
 <form method="post" action="{% url 'revoke-token' item.pk %}">{% csrf_token %}<button class="danger" aria-label="Revoke {{ item.name }}">Revoke</button></form></td></tr>{% endfor %}

@@ -45,7 +45,8 @@ TEMPLATES = [{
                                        "django.contrib.messages.context_processors.messages"]}}]
 DATABASES = {"default": {
     "ENGINE": "django.db.backends.sqlite3", "NAME": DATA / "hub.sqlite3",
-    "OPTIONS": {"init_command": "PRAGMA secure_delete = ON"}}}  # a deleted report must not linger in the file
+    "OPTIONS": {"init_command": "PRAGMA secure_delete = ON",  # a deleted report must not linger in the file
+                "transaction_mode": "IMMEDIATE"}}}  # two uploads at the same moment wait for each other
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 AUTH_PASSWORD_VALIDATORS = [
