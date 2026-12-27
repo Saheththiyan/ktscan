@@ -56,7 +56,7 @@ class Report(models.Model):
     @classmethod
     def load(cls, owner, data, folder=None):
         """Save a report from the desktop app's JSON export. If this person already has a report of the same scan, it is
-        updated and keeps its notes, and its folder if none is given. Raises one of NOT_A_REPORT."""
+        updated and keeps its notes and hidden issues, and its folder if none is given. Raises one of NOT_A_REPORT."""
         report = cls(owner=owner, uid=data.get("uid"), folder=folder or [], url=data["target"], started=data["started"],
                      status=data["status"], coverage=data["coverage"], technologies=data["technologies"],
                      pages=data["pages"])
@@ -85,23 +85,23 @@ class Report(models.Model):
             if old:
                 report.pk = old.pk
                 report.folder = old.folder if folder is None else report.folder
-            notes = report._earlier_notes()
+            earlier = report._earlier_issues()
             for place, issue in issues.items():
                 issue.pk = before.pop(place, None)
-                if not issue.pk:
-                    issue.note = notes.get(place, "")
+                if not issue.pk and place in earlier:
+                    issue.continue_from(earlier[place])
             report.save()
             Issue.objects.filter(pk__in=before.values()).delete()  # those that the scan no longer has
-            # An issue that is already here keeps its notes, as they are not among the updated fields.
+            # An issue that is already here keeps its notes and stays hidden, as these are not among the updated fields.
             Issue.objects.bulk_create(issues.values(), batch_size=50, update_conflicts=True, unique_fields=["pk"],
                                       update_fields=[*ISSUE_FIELDS, "screenshot"])
         return report
 
-    def _earlier_notes(self):
-        """The notes on each issue that this person's earlier scans of the same address found, as the latest has them."""
+    def _earlier_issues(self):
+        """Each issue that this person's earlier scans of the same address found, as the latest of them has it."""
         found = Issue.objects.filter(report__owner=self.owner, report__url=self.url, report__started__lte=self.started)
-        return {tuple(place): note for note, *place in found.exclude(report=self.pk).order_by(
-            "report__started", "report").values_list("note", *PLACE)}
+        return {issue.place: issue for issue in found.exclude(report=self.pk).defer("screenshot").order_by(
+            "report__started", "report")}
 
     def scan_before(self):
         """The finished scan of the same address by the same person that this one is compared with, or None."""
@@ -122,7 +122,9 @@ class Issue(models.Model):
     severity = models.TextField(choices=[(name, name) for name in SEVERITIES])
     source = models.TextField()
     screenshot = models.BinaryField(null=True, blank=True)
-    note = models.TextField("notes", blank=True, max_length=10_000)  # written here, not on the desktop
+    # Written here, not on the desktop.
+    note = models.TextField("notes", blank=True, max_length=10_000)
+    hidden = models.BooleanField(default=False)  # left out of the HTML export, which goes to clients
 
     class Meta:
         ordering = ["-score", "title", "url"]
@@ -130,6 +132,20 @@ class Issue(models.Model):
     @property
     def place(self):
         return self.kind, self.url, self.param
+
+    @property
+    def _example(self):
+        """The evidence without the pages it was seen on (see each_page), because these differ from scan to scan."""
+        if not self.evidence.startswith("Seen on "):
+            return self.evidence
+        text = self.evidence.partition("\n")[2]
+        return text.rpartition("\n\nPages:\n")[0] or text
+
+    def continue_from(self, before):
+        """Take over what was written about this issue in an earlier scan. It is not hidden any more if it got worse or
+        its evidence changed, because the client's report would then miss something new."""
+        self.note = before.note
+        self.hidden = before.hidden and self.score <= before.score and self._example == before._example
 
 
 class Token(models.Model):

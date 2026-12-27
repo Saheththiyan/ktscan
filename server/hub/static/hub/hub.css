@@ -121,6 +121,8 @@ summary { cursor: pointer; } summary::marker { color: var(--muted); }
 pre { background: var(--raised); border-radius: 8px; padding: 12px 14px; white-space: pre-wrap; font-size: 13px; max-height: 420px;
   overflow: auto; }
 .shot { display: block; max-width: 100%; border: 1px solid var(--line); border-radius: 8px; margin: 12px 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.hide { display: inline-flex; align-items: center; gap: 8px; margin-right: auto; }
 .review { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 16px; display: grid; gap: 10px; }
 .secret { font-size: 16px; user-select: all; margin: 0; } [hidden] { display: none !important; }
 

@@ -122,6 +122,7 @@ KTScan Hub is an optional web app, in [`server/`](server), where a team keeps it
 - Uploading a report again updates it on the hub and keeps the notes written there.
 - Each report is compared with your last finished scan of the same address before it. It shows which issues are new, which were found before, and which were not found again. Not found does not prove fixed: the scan may have looked in fewer places.
 - Notes on an issue carry over to the next scan that finds it.
+- Tick **Leave out of the HTML report** on an issue that clients should not see, such as a false positive. It stays visible in the hub and in the JSON export. The tick carries over to the next scan, unless the issue scores higher there or its evidence changed.
 - Deleting a report in one place does not delete it in the other.
 - The address must start with `https://`, except for a hub on your own computer.
 

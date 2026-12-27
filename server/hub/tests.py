@@ -332,3 +332,40 @@ class HubTest(TestCase):
         response = self.client.post(reverse("review", args=[second.issues.get(kind="robots").pk]),
                                     {"note": "x", "showing": "new"})
         self.assertIn(f"/reports/{second.pk}/?show=new&open=", response.url)
+
+    def test_hidden_issues_are_left_out_of_the_html_only(self):
+        self.client.force_login(self.ann)
+        save, page = reverse("review", args=[self.git.pk]), reverse("report", args=[self.report.pk])
+        self.assertNotContains(self.client.get(page), "leaves out")
+        self.client.post(save, {"note": "Not real", "hidden": "on"})
+        shown = self.client.get(page)
+        self.assertContains(shown, "HTML leaves out 1 issue<")
+        self.assertIn(self.git, shown.context["issues"])
+        html = self.client.get(reverse("export", args=[self.report.pk, "html"])).content.decode()
+        for text in (self.git.title, "Not real", b64encode(PNG).decode()):
+            self.assertNotIn(text, html)
+        self.assertIn("robots.txt", html)
+        data = self.client.get(reverse("export", args=[self.report.pk, "json"])).json()
+        self.assertEqual({i["kind"]: i["hidden"] for i in data["issues"]},
+                         {"exposed-git": True, "banner": False, "robots": False})
+        self.client.post(save, {"note": "Not real"})
+        self.assertContains(self.client.get(reverse("export", args=[self.report.pk, "html"])), "Not real")
+
+    def test_hidden_carries_over_unless_the_issue_changed(self):
+        def scan(started, **changes):
+            data = exported("https://b.example/") | {"started": started}
+            for issue in data["issues"]:
+                issue |= changes if issue["kind"] == "banner" else {}
+            return data, Report.load(self.ann, data).issues.get(kind="banner")
+        seen = "Seen on {} of 9 pages. Example from the first:\nServer: x\n\nPages:\n{}"
+        data, first = scan("2026-01-01", evidence=seen.format(2, "a\nb"))
+        Issue.objects.filter(pk=first.pk).update(hidden=True, note="Not real")
+        Report.load(self.ann, data)  # uploaded again
+        first.refresh_from_db()
+        self.assertTrue(first.hidden)
+        same = {"evidence": seen.format(3, "a\nb\nc")}
+        self.assertTrue(scan("2026-01-02", **same)[1].hidden)
+        for number, change in enumerate(({"evidence": "Server: y"}, same | {"score": 9.9}), 3):
+            issue = scan(f"2026-01-0{number}", **change)[1]
+            self.assertEqual((issue.hidden, issue.note), (False, "Not real"))
+            issue.report.delete()

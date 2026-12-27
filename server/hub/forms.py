@@ -8,7 +8,7 @@ from .models import Issue, Token
 class IssueForm(forms.ModelForm):
     class Meta:
         model = Issue
-        fields = ["note"]
+        fields = ["note", "hidden"]
 
 
 class TokenForm(forms.ModelForm):

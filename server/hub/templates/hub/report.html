@@ -3,7 +3,7 @@
 <p class="path muted"><a href="{% url 'reports' %}">Reports</a>{% if user.is_staff %} / {{ report.owner.username }}{% endif %}{% for name in report.folder %} / {{ name }}{% endfor %}</p>
 <div class="top"><div><h1>{{ report.url }}</h1>
 <p class="muted">Scan started {{ report.started|slice:":16" }} · {{ report.get_status_display }}</p></div>
-<div class="row"><a class="button" href="{% url 'export' report.pk 'html' %}">Export HTML</a>
+<div class="row">{% if hidden %}<span class="muted">HTML leaves out {{ hidden }} issue{{ hidden|pluralize }}</span>{% endif %}<a class="button" href="{% url 'export' report.pk 'html' %}">Export HTML</a>
 <a class="button" href="{% url 'export' report.pk 'json' %}">Export JSON</a></div></div>
 {% if report.unfinished %}<p class="message error"><strong>This scan did not finish, so this report is incomplete.</strong></p>{% endif %}
 
@@ -17,7 +17,8 @@ looked for them, for example without a login or a tool that was used before{% if
 {% for issue in issues %}<details class="card issue" id="issue-{{ issue.pk }}"{% if issue.opened %} open{% endif %}>
 <summary>{% if issue.score %}{% with score=issue.score|floatformat:1 %}{% badge issue.severity issue.severity|add:" "|add:score %}{% endwith %}{% else %}{% badge issue.severity %}{% endif %}
 <span><h3>{{ issue.title }}</h3><span class="url muted">{{ issue.url }}</span></span>
-{% if issue.change %}<span class="chip">{% if issue.change == "new" %}New{% else %}Not found again{% endif %}</span>{% endif %}</summary>
+<span class="chips">{% if issue.hidden %}<span class="chip">Left out</span>{% endif %}
+{% if issue.change %}<span class="chip">{% if issue.change == "new" %}New{% else %}Not found again{% endif %}</span>{% endif %}</span></summary>
 {% if issue.param %}<p class="url">Item: {{ issue.param }}</p>{% endif %}
 <p class="muted">{{ issue.confidence }} · {{ issue.category }}{% if issue.cwe %} · {{ issue.cwe }}{% endif %} · Found by {{ issue.source }}</p>
 <div class="scroll">{{ issue.evidence_html }}</div>
@@ -30,7 +31,8 @@ looked for them, for example without a login or a tool that was used before{% if
 <label for="note-{{ issue.pk }}"><strong>Notes</strong> <span class="muted">(included in exported reports)</span></label>
 <textarea id="note-{{ issue.pk }}" name="note" maxlength="10000">
 {{ issue.note }}</textarea>
-<span class="row"><button class="primary">Save notes</button></span></form></details>{% endif %}
+<span class="row"><label class="hide"><input type="checkbox" name="hidden"{% if issue.hidden %} checked{% endif %}> Leave out of the HTML report</label>
+<button class="primary">Save</button></span></form></details>{% endif %}
 {% empty %}<p class="card">{% if show %}None.{% else %}No issues to show.{% endif %}</p>{% endfor %}
 
 <h2>Technologies</h2>

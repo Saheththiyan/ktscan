@@ -130,6 +130,7 @@ def report(request, pk):
         issue.opened = str(issue.pk) == request.GET.get("open")
     return render(request, "hub/report.html", {
         "report": found, "issues": shown, "show": show, "before": before,
+        "hidden": sum(issue.hidden for issue in groups[""]),
         "filters": [(name, names[name], len(issues)) for name, issues in groups.items()],
         "counts": [(severity, shared.count([vars(i) for i in shown], severity)) for severity in SEVERITIES],
         "coverage": mark_safe(shared.coverage_html(found.scan)),
@@ -146,14 +147,14 @@ def delete_report(request, pk):
 
 
 def export(request, pk, kind):
-    """The same files as the desktop app writes, with the notes."""
+    """The same files as the desktop app writes, with the notes. The JSON has every issue, the HTML not the hidden ones."""
     found = get_object_or_404(Report.visible_to(request.user), pk=pk)
-    issues = list(found.issues.values("id", *ISSUE_FIELDS, "note"))
+    issues = list(found.issues.values("id", *ISSUE_FIELDS, "note", "hidden"))
     images = dict(found.issues.filter(screenshot__isnull=False).values_list("pk", "screenshot"))
     if kind == "json":
         text = shared.to_json(found.scan, issues, found.technologies, found.pages, images)
     elif kind == "html":
-        text = shared.to_html(found.scan, issues, found.technologies, found.pages, images)
+        text = shared.to_html(found.scan, [issue for issue in issues if not issue["hidden"]], found.technologies, found.pages, images)
     else:
         raise Http404
     return HttpResponse(text, content_type={"json": "application/json", "html": "text/html; charset=utf-8"}[kind],
@@ -166,7 +167,7 @@ def review(request, pk):
     form = IssueForm(request.POST, instance=issue)
     if form.is_valid():
         form.save()
-        messages.success(request, f"Saved the notes on “{issue.title}”.")
+        messages.success(request, f"Saved. “{issue.title}” is {'left out of' if issue.hidden else 'in'} the HTML report.")
     else:
         messages.error(request, "Not saved. " + " ".join(text for texts in form.errors.values() for text in texts))
     show = request.POST.get("showing", "")
