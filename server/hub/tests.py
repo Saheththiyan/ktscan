@@ -1,7 +1,9 @@
 import json
 import re
 from base64 import b64encode
+from io import BytesIO
 from unittest.mock import patch
+from zipfile import ZipFile
 
 from django.contrib.auth.models import User
 from django.core.management import CommandError, call_command
@@ -10,6 +12,7 @@ from django.urls import reverse
 from django.views.defaults import server_error
 
 from ktscan.db import Database
+from ktscan.documents import DocumentError
 from ktscan.issues import make
 from ktscan.report import to_json
 
@@ -336,23 +339,41 @@ class HubTest(TestCase):
                                     {"note": "x", "showing": "new"})
         self.assertIn(f"/reports/{second.pk}/?show=new&open=", response.url)
 
-    def test_hidden_issues_are_left_out_of_the_html_only(self):
+    def test_hidden_issues_are_left_out_of_all_but_the_json(self):
         self.client.force_login(self.ann)
         save, page = reverse("review", args=[self.git.pk]), reverse("report", args=[self.report.pk])
         self.assertNotContains(self.client.get(page), "leaves out")
         self.client.post(save, {"note": "Not real", "hidden": "on"})
         shown = self.client.get(page)
-        self.assertContains(shown, "HTML leaves out 1 issue<")
+        self.assertContains(shown, "1 issue left out of the HTML, PDF and Word reports<")
         self.assertIn(self.git, shown.context["issues"])
         html = self.client.get(reverse("export", args=[self.report.pk, "html"])).content.decode()
         for text in (self.git.title, "Not real", b64encode(PNG).decode()):
             self.assertNotIn(text, html)
         self.assertIn("robots.txt", html)
+        with patch("ktscan.report.to_pdf", side_effect=str.encode) as to_pdf:
+            self.client.get(reverse("export", args=[self.report.pk, "pdf"]))
+        self.assertEqual(to_pdf.call_args[0][0], html)
+        word = self.client.get(reverse("export", args=[self.report.pk, "docx"]))
+        text = ZipFile(BytesIO(word.content)).read("word/document.xml").decode()
+        self.assertNotIn(self.git.title, text)
+        self.assertIn("robots.txt", text)
         data = self.client.get(reverse("export", args=[self.report.pk, "json"])).json()
         self.assertEqual({i["kind"]: i["hidden"] for i in data["issues"]},
                          {"exposed-git": True, "banner": False, "robots": False})
         self.client.post(save, {"note": "Not real"})
         self.assertContains(self.client.get(reverse("export", args=[self.report.pk, "html"])), "Not real")
+
+    def test_pdf(self):
+        self.client.force_login(self.ann)
+        address = reverse("export", args=[self.report.pk, "pdf"])
+        file = self.client.get(address)
+        self.assertTrue(file.content.startswith(b"%PDF"))
+        self.assertEqual((file["Content-Type"], file["Content-Disposition"]),
+                         ("application/pdf", f'attachment; filename="security-report-{self.report.pk}.pdf"'))
+        self.assertEqual(self.client.get(address.replace("pdf", "exe")).status_code, 404)
+        with patch("ktscan.report.to_pdf", side_effect=DocumentError("x")):  # a server without Pango
+            self.assertContains(self.client.get(address, follow=True), "cannot make this kind of file yet")
 
     def test_hidden_carries_over_unless_the_issue_changed(self):
         def scan(started, **changes):

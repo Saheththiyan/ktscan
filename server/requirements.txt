@@ -1,2 +1,4 @@
 Django==5.2.20
 cvss==3.6
+python-docx==1.2.0
+weasyprint==70.0

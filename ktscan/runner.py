@@ -7,8 +7,9 @@ from dataclasses import replace
 import requests
 from PySide6.QtCore import QObject, Signal
 
-from . import hub, screenshots, tools, zap
+from . import hub, report, screenshots, tools, zap
 from .checks import CHECKS, Context
+from .documents import DocumentError
 from .issues import EXPOSED
 from .lookup import Lookup
 from .net import Client, OutOfScope, Stopped, join
@@ -333,6 +334,23 @@ class HubJob(ThreadJob):
         except hub.HubError as error:
             raise ScanError(str(error)) from None
         return "Uploaded."
+
+
+class ExportJob(ThreadJob):
+    """Saves a report. A PDF with many screenshots takes several seconds."""
+
+    def __init__(self, path, data):
+        super().__init__("export", "Export", 0)
+        self.path, self.data = path, data
+
+    def work(self):
+        try:
+            self.path.write_bytes(report.export(self.path.suffix.lower().lstrip("."), *self.data))
+        except DocumentError as error:
+            raise ScanError(str(error)) from None
+        except OSError as error:
+            raise ScanError(f"Could not save the report: {error.strerror}.") from None
+        return f"Report saved to {self.path}"
 
 
 class Runner(QObject):

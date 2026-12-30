@@ -1,11 +1,16 @@
 import json
 import subprocess
 import sys
+from base64 import b64decode, b64encode
 from dataclasses import replace
+from io import BytesIO
+
+import docx
 
 from ktscan.db import Database
+from ktscan.documents import to_pdf
 from ktscan.issues import make
-from ktscan.report import to_html, to_json
+from ktscan.report import export, to_html, to_json
 
 
 def test_reports():
@@ -74,3 +79,38 @@ def test_coverage_says_what_was_not_checked():
     page = to_html(db.scan(scan_id), [], [], [])
     assert "Deep scan with OWASP ZAP: Finished." in page.partition("<h3>Not checked</h3>")[0]
     assert "form(s) were found" not in page
+
+
+PIXEL = b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+
+
+def test_pdf_and_word():
+    """Text from the scanned site stays text, and a damaged screenshot does not cost the report."""
+    db = Database(":memory:")
+    scan_id = db.new_scan("https://a.example/")
+    nasty = "<img src='file:///etc/passwd'>\x0b\x00 \u65e5\u672c"
+    for param in ("1", "2"):
+        db.add_finding(scan_id, make("exposed-git", f"https://a.example/{nasty}", f"one\ntwo {nasty}", "test", param=param))
+    cves = "X 1.0 was detected.\n\n 9.8  CVE-2021-41773  Bad flaw"
+    db.add_finding(scan_id, replace(make("eol", "https://a.example/", cves, "test"), kind="known-cves"))
+    findings = [dict(f) | {"note": "Agreed"} for f in db.findings(scan_id)]
+    images = {findings[0]["id"]: PIXEL, findings[1]["id"]: b"\x89PNG\r\n\x1a\nbroken"}
+    data = db.scan(scan_id), findings, [], [{"url": "https://a.example/", "access": ""}], images
+    assert export("pdf", *data).startswith(b"%PDF")
+    document = docx.Document(BytesIO(export("docx", *data)))
+    text = "\n".join(p.text for p in document.paragraphs)
+    assert text.count("two <img src='file:///etc/passwd'>\ufffd\ufffd \u65e5\u672c") == 2 and "Notes: Agreed" in text
+    assert "High 8.7" in text and "How to fix: " in text and "Needs testing by hand" in text
+    assert len(document.inline_shapes) == 1 and "could not be read" in text
+    assert [cell.text for cell in document.tables[0].rows[1].cells][2] == "Bad flaw"
+    assert [round(column.width.mm) for column in document.tables[0].columns] == [16, 36, 118]
+    assert "https://nvd.nist.gov/vuln/detail/CVE-2021-41773" in [r.target_ref for r in document.part.rels.values()]
+
+
+def test_pdf_loads_nothing_from_outside(tmp_path, caplog):
+    (tmp_path / "x.png").write_bytes(PIXEL)
+    inside = f"data:image/png;base64,{b64encode(PIXEL).decode()}"
+    assert b"/Image" in to_pdf(f"<img src='{inside}'>")
+    assert b"/Image" not in to_pdf(f"<img src='{(tmp_path / 'x.png').as_uri()}'>")
+    to_pdf("<img src='data:image/png;base64,c2VjcmV0'>")
+    assert "c2VjcmV0" not in caplog.text  # a screenshot can hold secrets, which do not belong in a log

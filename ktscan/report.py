@@ -1,10 +1,11 @@
-"""Exports one scan as a printable HTML page or as JSON. The web app in server/ uses this too, so it must not need Qt."""
+"""Exports one scan as an HTML page, a PDF, a Word file or JSON. The web app in server/ uses this too, so it must not need Qt."""
 import json
 import re
 from base64 import b64encode
 from html import escape
 
 from .db import ACCESS
+from .documents import to_docx, to_pdf
 from .scoring import SEVERITIES, SEVERITY, severity_for, version_of
 
 MAX_UPLOAD = 100 * 1024 * 1024  # bytes of JSON, which the web app holds in memory
@@ -15,7 +16,7 @@ h1 { font-size: 26px; margin-bottom: 4px; } h2 { font-size: 19px; margin-top: 36
 .muted { color: #55645f; } .url, pre, code { overflow-wrap: anywhere; }
 .badge { display: inline-block; border-radius: 6px; padding: 2px 9px; font-weight: 600; margin-right: 8px; }
 .issue { border: 1px solid #d9e0dd; border-radius: 10px; padding: 16px 18px; margin: 14px 0; }
-.issue p { margin: 8px 0; } .issue h3 { margin-top: 8px; break-after: avoid; }
+.issue p { margin: 8px 0; } .issue h3 { margin-top: 8px; break-before: avoid; break-after: avoid; }
 pre { background: #f4f6f5; border-radius: 7px; padding: 10px 12px; white-space: pre-wrap; font-size: 13px; }
 h2 ~ h3 { margin-top: 16px; } .note { white-space: pre-line; }
 .shot { display: block; max-width: 100%; border: 1px solid #d9e0dd; border-radius: 7px; margin: 10px 0; }
@@ -23,6 +24,7 @@ table { width: 100%; border-collapse: collapse; font-size: 14px; } tr { break-in
 th, td { border-bottom: 1px solid #d9e0dd; padding: 7px 10px 7px 0; text-align: left; vertical-align: top; }
 td:nth-child(-n+2) { white-space: nowrap; } .tools td:nth-child(n+2) { white-space: normal; overflow-wrap: anywhere; }
 a { color: #0b6b5d; }
+@page { size: A4; margin: 16mm 15mm; @bottom-center { content: counter(page) " / " counter(pages); font: 12px sans-serif; color: #55645f; } }
 @media print { body { margin: 0; max-width: none; } * { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
 """
 
@@ -201,3 +203,14 @@ list does not mean the site is secure. Items marked Unconfirmed need checking by
 <h2>Issues</h2>{''.join(_issue(f, screenshots.get(f['id'])) for f in findings) or '<p>No issues detected.</p>'}
 </body></html>
 """
+
+
+FORMATS = ("html", "pdf", "docx", "json")
+
+
+def export(kind, *data):
+    """The bytes of a file in one of FORMATS. May raise documents.DocumentError."""
+    if kind == "json":
+        return to_json(*data).encode()
+    html = to_html(*data)
+    return {"html": str.encode, "pdf": to_pdf, "docx": to_docx}[kind](html)

@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QSettings
-from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMessageBox
 
 from ktscan import zap
 from ktscan.db import Database
@@ -41,6 +41,11 @@ def scan(window, url):
     wait_for(lambda: not window.runner.current and not window.refresh_timer.isActive())
 
 
+def export(window, path):
+    window.export_report(path)
+    wait_for(lambda: not window.export)
+
+
 def test_deep_scan_failure_is_reported(window, serve, monkeypatch, tmp_path):
     monkeypatch.setattr(zap, "program", lambda: None)
     window.url.setText(serve(Weak))
@@ -55,7 +60,7 @@ def test_deep_scan_failure_is_reported(window, serve, monkeypatch, tmp_path):
     window.scan_button.click()
     wait_for(lambda: not window.runner.current and not window.refresh_timer.isActive())
     assert window.db.scan(window.scan_id)["status"] == "done" and window.issues.model.rowCount() > 10
-    window.export_report(tmp_path / "r.html")
+    export(window, tmp_path / "r.html")
     missed = (tmp_path / "r.html").read_text().partition("<h3>Not checked</h3>")[2]
     assert "Deep scan with OWASP ZAP: OWASP ZAP did not start." in missed
     window.url.textEdited.emit("x")
@@ -106,8 +111,8 @@ def test_screenshots(window, serve, tmp_path):
     assert len(images) == window.issues.model.rowCount() > 0, window.overview.log.toPlainText()
     window.issues.table.selectRow(0)
     assert details.take.text() == "Retake" and not details.image.isNull()
-    window.export_report(tmp_path / "r.html")
-    window.export_report(tmp_path / "r.json")
+    export(window, tmp_path / "r.html")
+    export(window, tmp_path / "r.json")
     assert (tmp_path / "r.html").read_text().count("data:image/png;base64,") == len(images)
     assert (tmp_path / "r.json").read_text().count('"screenshot"') == len(images)
 
@@ -190,22 +195,30 @@ def test_logged_in_pages_are_marked(window, serve, tmp_path):
     scan(window, serve(Members))
     wait_for(lambda: "1 of them only with the login" in window.overview.page_note.text())
     assert window.overview.status.text() == "Finished."
-    window.export_report(tmp_path / "r.html")
+    export(window, tmp_path / "r.html")
     assert "Only with the login: 1" in (tmp_path / "r.html").read_text()
 
 
-def test_export(window, serve, tmp_path):
+def test_export(window, serve, tmp_path, monkeypatch):
     assert not window.issues.export.isEnabled()
     scan(window, serve(Weak))
     assert window.issues.export.isEnabled()
-    window.export_report(tmp_path / "r.html")
-    window.export_report(tmp_path / "r.json")
+    export(window, tmp_path / "r.html")
+    export(window, tmp_path / "r.json")
     html = (tmp_path / "r.html").read_text()
     assert "Environment file is exposed" in html
     # Lookups are offline in tests, and the report must say so.
     assert "Encryption, Technologies" in html and "Could not check CVEs for jQuery 3.4.1" in html
     assert (tmp_path / "r.json").read_text().startswith("{")
-    window.export_report(tmp_path / "missing" / "r.html")
+    for name, start in (("r.PDF", b"%PDF"), ("r.docx", b"PK")):
+        export(window, tmp_path / name)
+        assert (tmp_path / name).read_bytes().startswith(start) and not window.message.text()
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(tmp_path / "chosen"), "Word report (*.docx)"))
+    window.issues.export.click()
+    assert not window.issues.export.isEnabled()
+    wait_for(lambda: not window.export)
+    assert (tmp_path / "chosen.docx").exists() and window.issues.export.isEnabled()
+    export(window, tmp_path / "missing" / "r.html")
     assert "Could not save" in window.message.text()
 
 

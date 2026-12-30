@@ -124,7 +124,7 @@ class Issue(models.Model):
     screenshot = models.BinaryField(null=True, blank=True)
     # Written here, not on the desktop.
     note = models.TextField("notes", blank=True, max_length=10_000)
-    hidden = models.BooleanField(default=False)  # left out of the HTML export, which goes to clients
+    hidden = models.BooleanField(default=False)  # left out of all exports but the JSON, because they go to clients
 
     class Meta:
         ordering = ["-score", "title", "url"]
