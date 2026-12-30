@@ -680,6 +680,19 @@ def test_wpscan_on_another_site_or_without_its_data(serve, fake):
         run("wpscan", ctx)
 
 
+def test_wpscan_whose_data_stopped_downloading_halfway(serve, fake):
+    data = tools._wpscan_home() / ".wpscan/db"
+    data.mkdir(parents=True)
+    (data / "metadata.json").touch()
+    fake("wpscan", "if '--update' in args: sys.exit('no network')\n"
+                   "open(args[args.index('-o') + 1], 'w').write('{}')")
+    ctx, _ = context(serve(Site))
+    with pytest.raises(tools.ToolError, match="could not be downloaded.*no network"):
+        run("wpscan", ctx)
+    (data / ".last_update").touch()  # older data that is complete is still used
+    assert run("wpscan", ctx).startswith("Finished.") and any("could not be updated" in gap for gap in ctx.gaps)
+
+
 # In the app
 
 def test_the_same_exposed_file_is_one_issue(window, serve, fake, templates, tmp_path):
