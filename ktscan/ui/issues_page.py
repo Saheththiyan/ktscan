@@ -66,9 +66,12 @@ class IssueFilter(QSortFilterProxyModel):
         return super().lessThan(left, right)
 
 
+EXPORTS = {"HTML": ".html", "PDF": ".pdf", "Word": ".docx", "JSON": ".json"}  # as on the hub
+
+
 class IssuesPage(Page):
     vector_changed = Signal(int, str)
-    export_clicked = Signal()
+    export_wanted = Signal(str)  # the ending of the file
     screenshot_wanted = Signal(int)
     screenshot_removed = Signal(int)
 
@@ -94,8 +97,9 @@ class IssuesPage(Page):
         self.header.setStretch(0, 1)
         self.box.addLayout(self.header)
         self.empty = label("", "muted", wrap=True)
-        self.export = button("Export report", self.export_clicked.emit, tip="Save all issues in this scan as HTML, PDF, Word or JSON")
-        line = row(self.empty, self.export)
+        self.exports = {ending: button(name, lambda ending=ending: self.export_wanted.emit(ending),
+                                       tip=f"Save all issues in this scan as {name}") for name, ending in EXPORTS.items()}
+        line = row(self.empty, label("Export as", "muted"), *self.exports.values())
         line.setStretch(0, 1)
         self.box.addLayout(line)
 
@@ -136,7 +140,8 @@ class IssuesPage(Page):
         self.load([])
 
     def load(self, rows, running=False, exportable=False):
-        self.export.setEnabled(exportable)
+        for export in self.exports.values():
+            export.setEnabled(exportable)
         self.details.take.setEnabled(exportable)
         selected = self.details.issue_id
         self.running = running

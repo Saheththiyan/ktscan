@@ -119,7 +119,7 @@ def test_screenshots(window, serve, tmp_path):
     details.remove.click()
     assert details.image.isNull() and len(window.db.screenshots(window.scan_id)) == len(images) - 1
     details.take.click()
-    assert not details.take.isEnabled() and not window.issues.export.isEnabled()
+    assert not details.take.isEnabled() and not window.issues.exports[".pdf"].isEnabled()
     wait_for(lambda: not window.retake)
     assert not details.image.isNull() and not window.message.text()
     assert window.db.scan(window.scan_id)["status"] == "done"
@@ -200,9 +200,9 @@ def test_logged_in_pages_are_marked(window, serve, tmp_path):
 
 
 def test_export(window, serve, tmp_path, monkeypatch):
-    assert not window.issues.export.isEnabled()
+    assert not window.issues.exports[".pdf"].isEnabled()
     scan(window, serve(Weak))
-    assert window.issues.export.isEnabled()
+    assert window.issues.exports[".pdf"].isEnabled()
     export(window, tmp_path / "r.html")
     export(window, tmp_path / "r.json")
     html = (tmp_path / "r.html").read_text()
@@ -213,11 +213,13 @@ def test_export(window, serve, tmp_path, monkeypatch):
     for name, start in (("r.PDF", b"%PDF"), ("r.docx", b"PK")):
         export(window, tmp_path / name)
         assert (tmp_path / name).read_bytes().startswith(start) and not window.message.text()
-    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(tmp_path / "chosen"), "Word report (*.docx)"))
-    window.issues.export.click()
-    assert not window.issues.export.isEnabled()
+    offered = []
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(tmp_path / "chosen"), offered.append(args[2])))
+    window.issues.exports[".docx"].click()
+    assert offered[0].endswith(f"security-report-{window.scan_id}.docx")
+    assert not window.issues.exports[".pdf"].isEnabled()
     wait_for(lambda: not window.export)
-    assert (tmp_path / "chosen.docx").exists() and window.issues.export.isEnabled()
+    assert (tmp_path / "chosen.docx").exists() and window.issues.exports[".pdf"].isEnabled()
     export(window, tmp_path / "missing" / "r.html")
     assert "Could not save" in window.message.text()
 

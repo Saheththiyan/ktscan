@@ -14,9 +14,6 @@ from .pages import HistoryPage, OverviewPage, SettingsPage
 from .tools_page import ToolsPage
 from .widgets import button, label, row
 
-EXPORTS = {"HTML report (*.html)": ".html", "PDF report (*.pdf)": ".pdf", "Word report (*.docx)": ".docx",
-           "JSON data (*.json)": ".json"}
-
 
 class Window(QMainWindow):
     def __init__(self, db, settings=None):
@@ -58,7 +55,7 @@ class Window(QMainWindow):
         self.refresh_timer.timeout.connect(self.refresh)
         self.overview.severity_clicked.connect(self._open_severity)
         self.issues.vector_changed.connect(self._set_vector)
-        self.issues.export_clicked.connect(self._choose_export)
+        self.issues.export_wanted.connect(self._choose_export)
         self.issues.screenshot_wanted.connect(self._take_screenshot)
         self.issues.screenshot_removed.connect(self._remove_screenshot)
         self.history.opened.connect(self.open_scan)
@@ -400,14 +397,13 @@ class Window(QMainWindow):
         self.db.set_vector(finding_id, vector)
         self.refresh()
 
-    def _choose_export(self):
-        name = Path.home() / f"security-report-{self.scan_id}.html"
-        path, kind = QFileDialog.getSaveFileName(self, "Export report", str(name),
-                                                 ";;".join(EXPORTS))
+    def _choose_export(self, ending):
+        name = Path.home() / f"security-report-{self.scan_id}{ending}"
+        path, _ = QFileDialog.getSaveFileName(self, "Export report", str(name), f"*{ending}")
         if path:
             path = Path(path)
-            if path.suffix.lower() not in EXPORTS.values():
-                path = path.with_name(path.name + EXPORTS[kind])
+            if path.suffix.lower() != ending:
+                path = path.with_name(path.name + ending)
                 if path.exists():  # the dialog only asked about the name without its ending
                     return self._show_message(f"{path} already exists. Choose another name.")
             self.export_report(path)
