@@ -34,7 +34,7 @@ def _listed(user):
         found=Count("issues"), top=Max("issues__score")).order_by(
         *Report._meta.ordering)  # counting drops the usual order
     for report in found:
-        report.severity = severity_for(report.top or 0)
+        report.severity = severity_for(report.top) if report.found else "None"  # as History on the desktop
     return found
 
 
@@ -74,10 +74,6 @@ class Folder:
     @property
     def folders(self):
         return list(self.inside.values())
-
-    @property
-    def total(self):
-        return len(self.reports) + sum(folder.total for folder in self.folders)
 
 
 def reports(request):
@@ -132,7 +128,8 @@ def report(request, pk):
         "report": found, "issues": shown, "show": show, "before": before,
         "hidden": sum(issue.hidden for issue in groups[""]),
         "filters": [(name, names[name], len(issues)) for name, issues in groups.items()],
-        "counts": [(severity, shared.count([vars(i) for i in shown], severity)) for severity in SEVERITIES],
+        "counts": [(severity, total, unsure.strip("()")) for severity in SEVERITIES
+                   for total, _, unsure in [shared.count([vars(i) for i in shown], severity).partition(" ")]],
         "coverage": mark_safe(shared.coverage_html(found.scan)),
         "tools": mark_safe(shared.tools_html(found.scan, [vars(i) for i in groups[""]])),
         "pages": mark_safe(shared.pages_html(found.pages))})

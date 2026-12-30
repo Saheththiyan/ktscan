@@ -166,6 +166,7 @@ class Window(QMainWindow):
         colors = theme.apply(QApplication.instance(), name)
         for key, item in self.nav.items():
             item.setIcon(theme.icon(key, colors["text"]))
+        self._load_history()  # its folders have the accent colour
 
     # Actions
 

@@ -1,15 +1,16 @@
 """Overview, History and Settings."""
 from PySide6.QtCore import Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtGui import QDesktopServices, QPalette
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFormLayout, QGridLayout, QHBoxLayout,
                                QHeaderView, QInputDialog, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox,
-                               QProgressBar, QSpinBox, QStyle, QTreeWidget, QTreeWidgetItem, QTreeWidgetItemIterator,
+                               QProgressBar, QSpinBox, QTreeWidget, QTreeWidgetItem, QTreeWidgetItemIterator,
                                QVBoxLayout, QWidget)
 
 from ..db import ACCESS, DATA_DIR
 from ..db import STATUS as SAVED
 from ..report import count as counted
 from ..scoring import SEVERITIES, severity_for
+from . import theme
 from .widgets import Badge, Card, Page, button, label, row, scrolling, text_box
 
 STATUS = {"queued": "Waiting"} | SAVED  # only this window can see a scan that has not started
@@ -195,7 +196,7 @@ class HistoryPage(Page):
         self.folders = folders
         self.tree.clear()
         top = self.tree.invisibleRootItem()
-        icon = self.style().standardIcon(QStyle.StandardPixmap.SP_DirIcon)
+        icon = theme.icon("folder", self.palette().color(QPalette.ColorRole.Accent).name())
         items = {}
         for folder in folders:
             item = items[folder["id"]] = QTreeWidgetItem([folder["name"]])

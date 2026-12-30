@@ -1,4 +1,6 @@
+import re
 import time
+from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QSettings
@@ -7,6 +9,7 @@ from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
 from ktscan import zap
 from ktscan.db import Database
 from ktscan.net import parse_targets
+from ktscan.ui import theme
 from ktscan.ui.window import Window
 from test_core import Strict, Weak, serve  # noqa: F401
 from test_crawl import Members
@@ -277,3 +280,13 @@ def test_a_pasted_list_keeps_its_lines_apart(window):
     window.url.clear()
     window.url.paste()
     assert [t.host for t in parse_targets(window.url.text())] == ["a.example", "b.example"]
+
+
+def test_the_hub_has_the_same_colours_and_icons():
+    hub = Path(__file__).parents[1] / "server/hub"
+    css, icons = (hub / "static/hub/hub.css").read_text(), (hub / "templatetags/hub.py").read_text()
+    colours = {name.replace("-", "_"): [re.sub(r"^#(.)(.)(.)$", r"#\1\1\2\2\3\3", colour) for colour in pair]
+               for name, *pair in re.findall(r"--([\w-]+): light-dark\((#\w+), (#\w+)\)", css)}
+    assert colours == {name: [theme.THEMES["light"][name], theme.THEMES["dark"][name]] for name in theme.THEMES["light"]}
+    for name in ("overview", "settings", "folder"):
+        assert theme.ICONS[name] in icons

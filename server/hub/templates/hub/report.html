@@ -2,46 +2,45 @@
 {% block main %}
 <p class="path muted"><a href="{% url 'reports' %}">Reports</a>{% if user.is_staff %} / {{ report.owner.username }}{% endif %}{% for name in report.folder %} / {{ name }}{% endfor %}</p>
 <div class="top"><div><h1>{{ report.url }}</h1>
-<p class="muted">Scan started {{ report.started|slice:":16" }} · {{ report.get_status_display }}</p></div>
+<p class="muted">Started {{ report.started }} · {{ report.get_status_display }}</p></div>
 <div class="row">{% if hidden %}<span class="muted">HTML leaves out {{ hidden }} issue{{ hidden|pluralize }}</span>{% endif %}<a class="button" href="{% url 'export' report.pk 'html' %}">Export HTML</a>
 <a class="button" href="{% url 'export' report.pk 'json' %}">Export JSON</a></div></div>
 {% if report.unfinished %}<p class="message error"><strong>This scan did not finish, so this report is incomplete.</strong></p>{% endif %}
+<dl class="tiles">{% for severity, total, unsure in counts %}<div><dt>{% badge severity %}</dt><dd>{{ total }}</dd>{% if unsure %}<dd class="muted">{{ unsure }}</dd>{% endif %}</div>{% endfor %}</dl>
 
 <h2>Issues</h2>
-{% if before %}<p class="muted">Compared with <a href="{% url 'report' before.pk %}">the scan of {{ before.started|slice:":16" }}</a>.</p>
+{% if before %}<p class="muted">Compared with <a href="{% url 'report' before.pk %}">the scan of {{ before.started }}</a>.</p>
 {% else %}<p class="muted">There is no earlier finished scan of this address to compare with.</p>{% endif %}
 <nav class="row filters" aria-label="Filter issues by what changed">{% for value, name, count in filters %}<a href="{% if value %}?show={{ value }}{% else %}{% url 'report' report.pk %}{% endif %}"{% if value == show %} aria-current="true"{% endif %}>{{ name }} {{ count }}</a>{% endfor %}</nav>
-<p class="row">{% for severity, count in counts %}{% badge severity severity|add:" "|add:count %}{% endfor %}</p>
 {% if show == "gone" %}<p class="message">The scan before found these, and this one did not. They may be fixed, or this scan may not have
 looked for them, for example without a login or a tool that was used before{% if report.unfinished %}, or because it did not finish{% endif %}. Check before you call them fixed.</p>{% endif %}
-{% for issue in issues %}<details class="card issue" id="issue-{{ issue.pk }}"{% if issue.opened %} open{% endif %}>
-<summary>{% if issue.score %}{% with score=issue.score|floatformat:1 %}{% badge issue.severity issue.severity|add:" "|add:score %}{% endwith %}{% else %}{% badge issue.severity %}{% endif %}
-<span><h3>{{ issue.title }}</h3><span class="url muted">{{ issue.url }}</span></span>
-<span class="chips">{% if issue.hidden %}<span class="chip">Left out</span>{% endif %}
-{% if issue.change %}<span class="chip">{% if issue.change == "new" %}New{% else %}Not found again{% endif %}</span>{% endif %}</span></summary>
-{% if issue.param %}<p class="url">Item: {{ issue.param }}</p>{% endif %}
+{% if issues %}<div class="list issues"><div class="line head"><span>Severity</span><span>Score</span><span>Issue</span><span>Category</span><span>Where</span><span>Found by</span></div>
+{% for issue in issues %}<details class="issue" id="issue-{{ issue.pk }}"{% if issue.opened %} open{% endif %}>
+<summary class="line"><span>{% badge issue.severity %}</span><span>{% if issue.score %}{{ issue.score|floatformat:1 }}{% else %}–{% endif %}</span>
+<span title="{{ issue.title }}">{% if issue.hidden %}<span class="chip">Left out</span> {% endif %}{% if issue.change %}<span class="chip">{% if issue.change == "new" %}New{% else %}Not found again{% endif %}</span> {% endif %}<h3>{{ issue.title }}</h3></span>
+<span class="minor">{{ issue.category }}</span><span title="{{ issue.url }}">{{ issue.url }}</span><span class="minor">{{ issue.source }}</span></summary>
+<div class="details">{% if issue.param %}<p class="url">Item: {{ issue.param }}</p>{% endif %}
 <p class="muted">{{ issue.confidence }} · {{ issue.category }}{% if issue.cwe %} · {{ issue.cwe }}{% endif %} · Found by {{ issue.source }}</p>
-<div class="scroll">{{ issue.evidence_html }}</div>
-{% if issue.pictured %}<a href="{% url 'screenshot' issue.pk %}"><img class="shot" loading="lazy" src="{% url 'screenshot' issue.pk %}" alt="Screenshot of the evidence for {{ issue.title }}"></a>{% endif %}
-<p><strong>How to fix:</strong> {{ issue.fix|default:"No fix recorded for this issue." }}</p>
-{% if issue.vector %}<p class="muted">CVSS vector: <code>{{ issue.vector }}</code></p>{% endif %}
-{% if issue.change == "gone" %}<div class="review">{% if issue.note %}<p class="note"><strong>Notes:</strong> {{ issue.note }}</p>{% endif %}
-<p><a href="{% url 'report' before.pk %}?open={{ issue.pk }}#issue-{{ issue.pk }}">Open it in the earlier report</a></p></div></details>
+<h4>Evidence</h4><div class="scroll">{{ issue.evidence_html }}</div>
+{% if issue.pictured %}<h4>Screenshot</h4><a href="{% url 'screenshot' issue.pk %}"><img class="shot" loading="lazy" src="{% url 'screenshot' issue.pk %}" alt="Screenshot of the evidence for {{ issue.title }}"></a>{% endif %}
+<h4>How to fix</h4><p>{{ issue.fix|default:"No fix recorded for this issue." }}</p>
+{% if issue.vector %}<h4>CVSS vector</h4><p><code>{{ issue.vector }}</code></p>{% endif %}
+{% if issue.change == "gone" %}<div class="review">{% if issue.note %}<h4>Notes</h4><p class="note">{{ issue.note }}</p>{% endif %}
+<p><a href="{% url 'report' before.pk %}?open={{ issue.pk }}#issue-{{ issue.pk }}">Open it in the earlier report</a></p></div>
 {% else %}<form class="review" method="post" action="{% url 'review' issue.pk %}">{% csrf_token %}<input type="hidden" name="showing" value="{{ show }}">
-<label for="note-{{ issue.pk }}"><strong>Notes</strong> <span class="muted">(included in exported reports)</span></label>
+<h4><label for="note-{{ issue.pk }}">Notes</label></h4><span class="muted">Included in exported reports.</span>
 <textarea id="note-{{ issue.pk }}" name="note" maxlength="10000">
 {{ issue.note }}</textarea>
 <span class="row"><label class="hide"><input type="checkbox" name="hidden"{% if issue.hidden %} checked{% endif %}> Leave out of the HTML report</label>
-<button class="primary">Save</button></span></form></details>{% endif %}
-{% empty %}<p class="card">{% if show %}None.{% else %}No issues to show.{% endif %}</p>{% endfor %}
+<button class="primary">Save</button></span></form>{% endif %}</div></details>{% endfor %}</div>
+{% else %}<p class="card">{% if show %}None.{% else %}No issues to show.{% endif %}</p>{% endif %}
 
-<h2>Technologies</h2>
-<div class="card">{% if report.technologies %}<ul class="note">{% for item in report.technologies %}<li>{{ item.name }} {{ item.version }}</li>{% endfor %}</ul>{% else %}None identified.{% endif %}</div>
-{% if tools %}<h2>Tool results</h2><div class="card"><div class="scroll">{{ tools }}</div></div>{% endif %}
-<h2>Pages checked</h2><div class="card">{{ pages }}</div>
-<h2>Coverage</h2><div class="card">{{ coverage }}</div>
-<h2>Delete this report</h2>
-<details class="card"><summary>Delete…</summary><p>This removes the report, its screenshots and your notes from this server for good. The copy on the
+<div class="columns"><section class="card rows"><h2>Technologies</h2>
+{% if report.technologies %}<ul>{% for item in report.technologies %}<li>{{ item.name }} {{ item.version }}</li>{% endfor %}</ul>{% else %}<p class="muted">None identified.</p>{% endif %}</section>
+<section class="card rows"><h2>Pages</h2>{{ pages }}</section></div>
+{% if tools %}<section class="card"><h2>Tool results</h2><div class="scroll">{{ tools }}</div></section>{% endif %}
+<section class="card"><h2>Coverage</h2>{{ coverage }}</section>
+<details class="card more"><summary><h2>Delete this report</h2></summary><p>This removes the report, its screenshots and your notes from this server for good. The copy on the
 desktop is not affected.</p>
 <form method="post" action="{% url 'delete-report' report.pk %}">{% csrf_token %}<button class="danger">Delete for good</button></form></details>
 {% endblock %}
