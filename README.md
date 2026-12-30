@@ -98,13 +98,13 @@ KTScan can run well-known command-line tools as part of a scan. Tick the ones yo
 
 ## Screenshots
 
-KTScan opens the site in a real Chromium or Chrome window on an invisible screen and takes a picture of the whole window, with the time below it.
+KTScan opens the site in a real Chromium or Chrome window on an invisible screen and takes a picture of the whole window.
 
 ![A browser window showing jquery.min.js with the text jQuery v1.7.0 framed in red, from a demo site](docs/evidence.png)
 
 - **Pages:** error pages, directory listings and exposed files such as `.env` are shown as a visitor sees them.
 - **Versions, leaked keys and code:** the file or page source that contains the text is opened, with the text selected and framed in red.
-- **Headers and cookies:** the browser's own developer tools are open at **Network > Headers**. The weak header is framed. If a header is missing, the whole list is framed and the line below the picture names it. When that is not possible, for example because the list is too long for the screen, KTScan shows the request and response as a table.
+- **Headers and cookies:** the browser's own developer tools are open at **Network > Headers**. The weak header is framed. If a header is missing, the whole list is framed, and the title of the issue names it. When that is not possible, for example because the list is too long for the screen, KTScan shows the request and response as a table.
 
   ![The demo site next to the developer tools, with its response headers framed because Content-Security-Policy is missing](docs/headers.png)
 

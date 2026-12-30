@@ -34,9 +34,7 @@ def shown(monkeypatch):
     def record_window(self, url, find="", source=False, frame_headers=None, **kwargs):
         def record_choice(received):
             chosen = frame_headers(received)
-            frames, note = chosen or ([], "")
-            listed[:] = [(name, value, "found" if n in frames else "") for n, (name, value) in enumerate(received)]
-            listed.extend([(*note.removeprefix(" · ").split(": ", 1), "absent")] if note else [])
+            listed[:] = [(name, value, "found" if n in (chosen or []) else "") for n, (name, value) in enumerate(received)]
             return chosen
         listed = []
         image = window(self, url, find, source, frame_headers=frame_headers and record_choice, **kwargs)
@@ -109,9 +107,9 @@ def test_images_prove_the_issues(serve, shown):
     assert by_kind["outdated"] == (site + "static/app.js", "jQuery v3.4.1", False)
     assert red(images[id(detected[0])]) > 50 and not red(images[id(next(f for f in order if f.kind == "robots"))])
     assert ("X-Powered-By", "PHP/5.6.1", "found") in by_kind["eol"]
-    assert ("Content-Security-Policy", "not sent by the server", "absent") in by_kind["csp-missing"]
-    assert [r for r in by_kind["cookie-httponly"] if r[2]] == [
-        ("Set-Cookie", "sid=[value hidden]; Path=/", "found"), ("Cookie sid", "HttpOnly is not set", "absent")]
+    names = [name for name, _, mark in by_kind["csp-missing"] if not mark]
+    assert "Content-Type" in names and "Content-Security-Policy" not in names
+    assert [r for r in by_kind["cookie-httponly"] if r[2]] == [("Set-Cookie", "sid=[value hidden]; Path=/", "found")]
     assert ("Origin", "https://origin-check.example", "") in by_kind["cors-credentials"]
     assert ("Access-Control-Allow-Credentials", "true", "found") in by_kind["cors-credentials"]
 
@@ -124,8 +122,9 @@ def test_cookie_is_shown_in_the_response_that_sets_it(serve, shown):
     screenshots.take(ctx, [*found, gone], lambda f, image: images.append(f))
     assert images == found and len(found) == 5  # no picture of a cookie that the site does not set
     for finding, rows in zip(found, shown):
-        (_, value, _), absent = [row for row in rows if row[2]]
-        assert value.startswith(f"{finding.param}=[value hidden]") and absent[0] == f"Cookie {finding.param}"
+        (_, value, _), *absent = [row for row in rows if row[2]]  # only the table has a row for what is absent
+        assert value.startswith(f"{finding.param}=[value hidden]")
+        assert not absent or absent[0][0] == f"Cookie {finding.param}"
     assert "secret" not in repr(shown)
 
 
@@ -156,6 +155,8 @@ def test_headers_are_shown_in_devtools(serve, monkeypatch):
         def add(finding, image):
             picture = QImage.fromData(image)
             sizes.append((picture.width(), red(image) > 50))
+            if picture.width() == devtools.WIDTH:
+                assert picture.height() == devtools.HEIGHT  # the window and nothing below it
         screenshots.take(ctx, findings, add)
         return sizes
     assert take() == [(devtools.WIDTH, True), (1280, False), (devtools.WIDTH, True)], ctx.messages
