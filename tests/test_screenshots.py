@@ -10,7 +10,7 @@ import pytest
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication
 
-from ktscan import screenshots
+from ktscan import devtools, screenshots
 from ktscan.checks import CHECKS, Context
 from ktscan.issues import make
 from ktscan.net import Client, OutOfScope, Session, Stopped, parse_target
@@ -31,16 +31,25 @@ def shown(monkeypatch):
     shots, camera = [], screenshots._Camera
     window, headers, row = camera._window, camera._headers, camera._row
 
-    def record_window(self, url, find="", source=False, warn=False):
-        image = window(self, url, find, source, warn)
+    def record_window(self, url, find="", source=False, frame_headers=None, **kwargs):
+        def record_choice(received):
+            chosen = frame_headers(received)
+            frames, note = chosen or ([], "")
+            listed[:] = [(name, value, "found" if n in frames else "") for n, (name, value) in enumerate(received)]
+            listed.extend([(*note.removeprefix(" · ").split(": ", 1), "absent")] if note else [])
+            return chosen
+        listed = []
+        image = window(self, url, find, source, frame_headers=frame_headers and record_choice, **kwargs)
         if image:
-            shots.append((url, find, source))
+            shots.append(listed if frame_headers else (url, find, source))
         return image
 
     def record_headers(self, *args, **kwargs):
         rows.clear()
+        before = len(shots)
         image = headers(self, *args, **kwargs)
-        shots.append([r for r in rows])
+        if len(shots) == before:  # DevTools did not show them
+            shots.append([r for r in rows])
         return image
 
     def record_row(self, name, value, mark=""):
@@ -130,8 +139,35 @@ def test_bad_certificate(serve, certificate, shown):
     assert "Outdated TLS" in ctx.messages[-1]
 
 
+def test_headers_are_shown_in_devtools(serve, monkeypatch):
+    site = serve(Weak)
+    findings = [make("csp-missing", site, "x", "test"), make("cors-open", site, "Sent Origin: https://o.example", "test"),
+                make("cookie-httponly", site, "Set-Cookie: sid=[value hidden]; Path=/", "test", param="sid")]
+    ctx, sizes, given, show = context(site, Session.parse("sid=mysessionsecret")), [], [], devtools.DevTools.show
+
+    def record(self, url, sent, received):
+        given.append((sent, received))
+        return show(self, url, sent, received)
+    monkeypatch.setattr(devtools.DevTools, "show", record)
+
+    def take():
+        sizes.clear()
+
+        def add(finding, image):
+            picture = QImage.fromData(image)
+            sizes.append((picture.width(), red(image) > 50))
+        screenshots.take(ctx, findings, add)
+        return sizes
+    assert take() == [(devtools.WIDTH, True), (1280, False), (devtools.WIDTH, True)], ctx.messages
+    assert "mysessionsecret" not in repr(given) and "supersecretvalue" not in repr(given)
+    assert ("Cookie", "[value hidden]") in given[0][0] and not ctx.messages
+    monkeypatch.setattr(devtools, "OPEN", "throw new Error('changed');")  # as a new version of the browser may do
+    assert [width for width, _ in take()] == [1280] * 3 and "headers as a table" in ctx.messages[0]
+
+
 @pytest.mark.parametrize("secure", [False, True])
-def test_browser_loads_outside_content_but_cannot_go_around_the_app(serve, certificate, secure):
+@pytest.mark.parametrize("kind", ["no-https", "referrer-missing"])  # the second opens DevTools
+def test_browser_loads_outside_content_but_cannot_go_around_the_app(serve, certificate, secure, kind):
     """A hostile page tries every way out. Only plain content may be fetched, without the login."""
     hits = []
 
@@ -175,7 +211,10 @@ def test_browser_loads_outside_content_but_cannot_go_around_the_app(serve, certi
             self.send_header("Content-Type", "text/html")
             self.end_headers()
             self.wfile.write(f"""<link rel=stylesheet href=/reset.css><link rel=preconnect href="{out}">
-                <img src="{cdn}moved"><iframe src="{cdn}frame"></iframe><p>mysessionsecret</p><script>
+                <img src="{cdn}moved"><iframe src="{cdn}frame"></iframe><p>{'mysessionsecret' if kind == 'no-https' else ''}</p>
+                <script>
+                //# sourceMappingURL=/map
+                </script><script>
                 for (const go of [
                     () => fetch('/post', {{method: 'POST'}}), () => fetch('/logout'),
                     () => fetch('/poll?1').catch(() => fetch('/poll?2')),
@@ -193,7 +232,7 @@ def test_browser_loads_outside_content_but_cannot_go_around_the_app(serve, certi
     url = serve(Hostile, certificate if secure else None)
     ctx, images = context(url, Session.parse("sid=mysessionsecret")), []
     started = time.monotonic()
-    screenshots.take(ctx, [make("no-https", url, "x", "test")], lambda *shot: images.append(shot))
+    screenshots.take(ctx, [make(kind, url, "x", "test")], lambda *shot: images.append(shot))
     assert time.monotonic() - started < 12  # one wait for the address that hangs, not two
     tcp.close(), udp.close()
     assert len(images) == 1, ctx.messages

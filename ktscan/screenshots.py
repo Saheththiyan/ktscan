@@ -1,8 +1,9 @@
-"""Takes screenshots as evidence: a real browser window on a virtual screen, or the response headers.
+"""Takes screenshots as evidence: a real browser window on a virtual screen, with DevTools open to show headers.
 
 Requests to the target are answered through ctx.client, so the request limit and Stop button apply to them as well.
-Content from other hosts is fetched without the pasted login. The browser itself can reach nothing, except that on
-HTTPS it opens the page directly, because only then does its address bar tell the truth about the connection.
+Content from other hosts is fetched without the pasted login. The browser itself can reach nothing, except that it opens
+the page directly on HTTPS, because only then does its address bar tell the truth about the connection, and for
+pictures of headers, because DevTools shows only what the browser received itself.
 Reports are for the owner of the site, so secrets the site exposes are shown. The tester's own login is not.
 """
 import ipaddress
@@ -26,6 +27,7 @@ from bs4 import BeautifulSoup, Comment
 from PySide6.QtCore import QBuffer, QRect, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QPen
 
+from . import devtools
 from .checks.crawl import FILES, RISKY
 from .checks.disclosure import COMMENT_RE
 from .checks.headers import hide_cookie, weak_cookies
@@ -69,7 +71,7 @@ def _open_screen():
         raise ScreenshotError("Screenshots need a new component. Install KTScan again to add it.")
     with tempfile.TemporaryDirectory() as folder:
         reader, writer = os.pipe()
-        with subprocess.Popen([program, "-displayfd", str(writer), "-screen", "0", f"{WIDTH}x{HEIGHT}x24", "-nolisten",
+        with subprocess.Popen([program, "-displayfd", str(writer), "-screen", "0", f"{devtools.WIDTH}x{devtools.HEIGHT}x24", "-nolisten",
                                "tcp", "-fbdir", folder], pass_fds=[writer], stderr=subprocess.DEVNULL) as process:
             os.close(writer)
             try:
@@ -84,11 +86,10 @@ def _open_screen():
 
 def _lockdown(target):
     """Routing covers what a page loads. This stops what it does not: preconnects, WebRTC and anything new."""
-    direct = target.scheme == "https"
     host = f"[{target.host}]" if ":" in target.host else target.host
-    return {"args": ["--host-resolver-rules=MAP * ~NOTFOUND" + (f", EXCLUDE {target.host}" if direct else ""),
+    return {"args": [f"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE {target.host}",
                      "--webrtc-ip-handling-policy=disable_non_proxied_udp", "--force-webrtc-ip-handling-policy"],
-            "proxy": {"server": "http://127.0.0.1:9", "bypass": "<-loopback>" + (f",{host}" if direct else "")}}
+            "proxy": {"server": "http://127.0.0.1:9", "bypass": f"<-loopback>,{host}"}}
 
 
 @contextmanager
@@ -183,17 +184,20 @@ class _Camera:
 
     # What to show
 
-    def _window(self, url, find="", source=False, warn=False):
+    def _window(self, url, find="", source=False, warn=False, response=None, frame_headers=None):
         """A photo of the browser window at an address, or None if it leaves the target. If find is given, that text is
-        selected and framed. source shows the page's code, and warn lets the browser stop at a bad certificate."""
-        response = self.ctx.client.get(url)
+        selected and framed. source shows the page's code, and warn lets the browser stop at a bad certificate.
+        frame_headers opens DevTools: it gets the response headers and returns which to frame and a note, or None."""
+        response = response or self.ctx.client.get(url)
         if response.is_redirect:
             return None
         session = self.ctx.client.session
         echoed = session.redact(response.text) != response.text
         shown_as = response.headers.get("Content-Type", "").partition(";")[0].strip().lower()
         readable = shown_as.startswith("text/") or shown_as.endswith(("html", "json", "xml", "javascript"))
-        direct = response.url.startswith("https:") and readable and not echoed
+        direct = (response.url.startswith("https:") or frame_headers) and readable and not echoed
+        if frame_headers and not direct:
+            return None
         requested, blocked, deadline = 0, 0, time.monotonic() + MAX_SECONDS
         hanging = set()  # live-update addresses that answer only when there is news, and are asked again and again
 
@@ -242,6 +246,7 @@ class _Camera:
             context.route("**/*", answer)
             context.route_web_socket("**/*", lambda socket: socket.close())
             page = context.new_page()
+            tools = devtools.DevTools(self.browser, context, page) if frame_headers else None
             try:
                 page.goto(("view-source:" if source else "") + response.url, timeout=MAX_SECONDS * 1000)
             except Error:  # slow, so show what has loaded, or stopped at the certificate as wanted
@@ -250,14 +255,25 @@ class _Camera:
             self.ctx.check_stop()
             if not warn and not self.ctx.client.in_scope(page.url.removeprefix("view-source:")):
                 return None
-            frame = page.evaluate(FIND, find) if find else None
-            if find and not frame:
+            frames, note = [page.evaluate(FIND, find)] if find else [], ""
+            if frames == [None]:
                 return None
+            if tools:
+                sent, received = tools.headers(response.url)
+                received = [(name, self._hide(name, value)) for name, value in received]
+                if not (chosen := frame_headers(received)):
+                    return None  # the browser got another answer, so the picture would not prove the issue
+                places = tools.show(response.url, [(name, self._hide(name, value)) for name, value in sent], received)
+                if not places:
+                    return None
+                frames, note = [places[0][n] for n in chosen[0]] or [places[1]], chosen[1]
             page.bring_to_front()
             page.wait_for_timeout(700)  # lets scripts and the window itself finish drawing
             self.ctx.check_stop()
-            note = f" · {blocked} requests that could change data were blocked" if blocked else ""
-            return _photo(self.screen, frame, _now() + note)
+            if blocked:
+                note += f" · {blocked} requests that could change data were blocked"
+            size = (devtools.WIDTH, devtools.HEIGHT) if tools else (WIDTH, HEIGHT)
+            return _photo(self.screen, frames, _now() + note, size)
         finally:
             context.close()
 
@@ -321,19 +337,43 @@ class _Camera:
         for response in (*live[0].history, live[0]):
             for kind, shown, name in weak_cookies(response):
                 if (kind, name) == (finding.kind, finding.param):
-                    return self._headers(response.url, shown, note=(f"Cookie {name}", f"{FLAGS[kind]} is not set"),
-                                         live=(response, live[1]))
+                    note = f"Cookie {name}", f"{FLAGS[kind]} is not set"
+                    # A cookie often gets another date or value each time, so DevTools is asked for the flag alone.
+                    lacks = re.compile(rf"^{re.escape(name)}=(?!.*;\s*{FLAGS[kind]}\b)", re.I)
+                    return (None if without else self._devtools(response, lacks, note=note)) or self._headers(
+                        response.url, shown, note=note, live=(response, live[1]))
+
+    def _hide(self, name, value):
+        """The value of a header without anything that logs someone in."""
+        if name.lower() == "set-cookie":
+            return hide_cookie(value).removeprefix("Set-Cookie: ")
+        if name.lower() in ("cookie", "authorization"):
+            return "[value hidden]"
+        return self.ctx.client.session.redact(value)
+
+    def _devtools(self, response, important, absent=None, note=None):
+        """The page with DevTools open at its headers, or None if that does not prove the issue."""
+        def choose(headers):
+            names = {name.lower() for name, _ in headers}
+            missing = absent and absent.lower() not in names
+            text = (absent, "not sent by the server") if missing else note
+            found = [n for n, (name, value) in enumerate(headers) if _matches(important, name, value)]
+            # Unlike a missing header, a missing flag is proof only next to the cookie it belongs to.
+            return (found, f" · {text[0]}: {text[1]}" if text else "") if found or missing else None
+        try:
+            return self._window(response.url, response=response, frame_headers=choose)
+        except devtools.DevToolsError as error:
+            self.ctx.log(f"DevTools could not be used for a screenshot ({str(error)[:200]}), so it shows the headers as a table.")
 
     def _headers(self, url, important, absent=None, note=None, sent=None, live=None):
         """The headers the server sent. Lines that occur in important are marked, and so is the one that is absent."""
         response, when = live or ((self.ctx.client.get(url, headers=sent), _now()) if sent else self._live(url))
+        if not sent and not live and (image := self._devtools(response, important, absent, note)):
+            return image
         rows = []
         for name, value in response.raw.headers.items():
-            if name.lower() == "set-cookie":
-                value = hide_cookie(value).removeprefix("Set-Cookie: ")
-            found = name in important if isinstance(important, tuple) else (
-                important.search(value) if isinstance(important, re.Pattern) else f"{name}: {value}" in important)
-            rows.append(self._row(name, value, "found" if found else ""))
+            value = self._hide(name, value)
+            rows.append(self._row(name, value, "found" if _matches(important, name, value) else ""))
         if absent and absent not in response.headers:
             note = absent, "not sent by the server"
         if note:
@@ -387,17 +427,26 @@ FIND = """text => {
 }"""
 
 
-def _photo(screen, frame, text):
+def _matches(important, name, value):
+    if isinstance(important, tuple):
+        return name in important
+    if isinstance(important, re.Pattern):
+        return bool(important.search(value))
+    return f"{name}: {value}".lower() in important.lower()  # over HTTP/2 the names are in small letters
+
+
+def _photo(screen, frames, text, size):
     """Read the virtual screen, which is a file in X's own image format, and frame the evidence in red."""
     data = screen.read_bytes()
     header = struct.unpack(">25I", data[:100])
     start, width, height, stride = header[0] + header[19] * 12, header[4], header[5], header[12]
-    image = QImage(data[start:start + stride * height], width, height, stride, QImage.Format.Format_RGB32).copy()
-    if frame:
-        painter = QPainter(image)
-        painter.setPen(QPen(QColor("#e00000"), 3))
-        painter.drawRect(QRect(*map(round, frame)).adjusted(-6, -5, 6, 5))
-        painter.end()
+    image = QImage(data[start:start + stride * height], width, height, stride, QImage.Format.Format_RGB32).copy(
+        0, 0, *size)
+    painter = QPainter(image)
+    painter.setPen(QPen(QColor("#e00000"), 3))
+    for frame in frames:
+        painter.drawRect(QRect(*map(round, frame)).adjusted(-6, -5, 6, 5) & image.rect().adjusted(1, 1, -3, -3))
+    painter.end()
     return _caption(image, text)
 
 
