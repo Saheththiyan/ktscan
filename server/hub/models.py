@@ -9,7 +9,7 @@ from django.core.exceptions import ValidationError
 from django.db import models, transaction
 
 from ktscan import report as shared
-from ktscan.db import CONFIDENCE, STATUS
+from ktscan.db import CONFIDENCE, STATUS, still_hidden
 from ktscan.scoring import SEVERITIES
 
 # What the desktop app exports for each issue. Everything but the screenshot, which is large.
@@ -56,7 +56,8 @@ class Report(models.Model):
     @classmethod
     def load(cls, owner, data, folder=None):
         """Save a report from the desktop app's JSON export. If this person already has a report of the same scan, it is
-        updated and keeps its notes and hidden issues, and its folder if none is given. Raises one of NOT_A_REPORT."""
+        updated and keeps its notes and hidden issues, and its folder if none is given. What the desktop app leaves out
+        is hidden here too. Raises one of NOT_A_REPORT."""
         report = cls(owner=owner, uid=data.get("uid"), folder=folder or [], url=data["target"], started=data["started"],
                      status=data["status"], coverage=data["coverage"], technologies=data["technologies"],
                      pages=data["pages"])
@@ -69,7 +70,8 @@ class Report(models.Model):
             image = b64decode(item.get("screenshot", ""), validate=True)
             if image and not image.startswith(b"\x89PNG\r\n\x1a\n"):
                 raise ValidationError("A screenshot is not a PNG image.")
-            issue = Issue(report=report, screenshot=image or None, **{name: item[name] for name in ISSUE_FIELDS})
+            issue = Issue(report=report, screenshot=image or None, hidden=item.get("hidden", False),
+                          **{name: item[name] for name in ISSUE_FIELDS})
             issue.full_clean(exclude=["report"])
             if not 0 <= issue.score <= 10:  # also false for NaN
                 raise ValidationError("A score is not between 0 and 10.")
@@ -95,6 +97,7 @@ class Report(models.Model):
             # An issue that is already here keeps its notes and stays hidden, as these are not among the updated fields.
             Issue.objects.bulk_create(issues.values(), batch_size=50, update_conflicts=True, unique_fields=["pk"],
                                       update_fields=[*ISSUE_FIELDS, "screenshot"])
+            report.issues.filter(pk__in=[issue.pk for issue in issues.values() if issue.hidden]).update(hidden=True)
         return report
 
     def _earlier_issues(self):
@@ -122,8 +125,7 @@ class Issue(models.Model):
     severity = models.TextField(choices=[(name, name) for name in SEVERITIES])
     source = models.TextField()
     screenshot = models.BinaryField(null=True, blank=True)
-    # Written here, not on the desktop.
-    note = models.TextField("notes", blank=True, max_length=10_000)
+    note = models.TextField("notes", blank=True, max_length=10_000)  # written here, not on the desktop
     hidden = models.BooleanField(default=False)  # left out of all exports but the JSON, because they go to clients
 
     class Meta:
@@ -133,19 +135,10 @@ class Issue(models.Model):
     def place(self):
         return self.kind, self.url, self.param
 
-    @property
-    def _example(self):
-        """The evidence without the pages it was seen on (see each_page), because these differ from scan to scan."""
-        if not self.evidence.startswith("Seen on "):
-            return self.evidence
-        text = self.evidence.partition("\n")[2]
-        return text.rpartition("\n\nPages:\n")[0] or text
-
     def continue_from(self, before):
-        """Take over what was written about this issue in an earlier scan. It is not hidden any more if it got worse or
-        its evidence changed, because the client's report would then miss something new."""
+        """Take over what was written about this issue in an earlier scan."""
         self.note = before.note
-        self.hidden = before.hidden and self.score <= before.score and self._example == before._example
+        self.hidden = self.hidden or still_hidden(vars(before), vars(self))
 
 
 class Token(models.Model):

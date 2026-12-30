@@ -3,6 +3,7 @@ import http.server
 import re
 import time
 from dataclasses import replace
+from types import SimpleNamespace
 from urllib.parse import unquote
 
 import pytest
@@ -60,6 +61,20 @@ def test_low_risk_keeps_a_small_score_and_unknown_cwe_is_dropped():
     assert low.severity in ("Low", "Info") and low.score < 4 and low.cwe == "" and low.confidence == "Unconfirmed"
 
 
+def test_unfinished_attacks_are_noted_with_their_reason():
+    def note(**states):
+        plugins = [{"Plugin": [name, "1", "release", state, "5", "2", "0"]} for name, state in states.items()]
+        ctx = Context(Client(parse_target("http://a.example/"), Session.parse("")), None, lambda text: None)
+        api = SimpleNamespace(call=lambda path, **values: {"scanProgress": ["http://a.example", {"HostProcess": plugins}]})
+        zap._note_unfinished(ctx, api, "0")
+        return ctx.gaps
+    assert note(XSS="Complete") == []
+    assert note(XSS="Complete", Log4Shell="Skipped, no Active Scan OAST service is selected.") == [
+        "Test attacks for Log4Shell. They need a callback service, which KTScan does not use."]
+    assert note(SQL="Skipped, exceeded max rule time.", XXE="62%") == [
+        "Test attacks that were skipped or cut short: SQL (exceeded max rule time), XXE (62%)."]
+
+
 def test_addresses_that_are_left_alone():
     def left_out(path):
         return re.fullmatch(re.escape("https://reset.example") + zap.KEEP_OFF, "https://reset.example" + path)
@@ -106,12 +121,12 @@ class Shop(Outside):
 def test_live_scan_finds_a_flaw_and_keeps_its_limits(serve, monkeypatch):
     prepare = zap._prepare
 
-    def one_rule(ctx, api, rate):  # all of them would take minutes
+    def two_rules(ctx, api, rate):  # all of them would take minutes
         context = prepare(ctx, api, rate)
         api.call("ascan/action/disableAllScanners")
-        api.call("ascan/action/enableScanners", ids="40012")
+        api.call("ascan/action/enableScanners", ids="40012,40043")
         return context
-    monkeypatch.setattr(zap, "_prepare", one_rule)
+    monkeypatch.setattr(zap, "_prepare", two_rules)
     Shop.outside, shop, found = serve(Outside), serve(Shop), []
 
     class Moved(Outside):  # like a site that redirects from http to https
@@ -123,7 +138,8 @@ def test_live_scan_finds_a_flaw_and_keeps_its_limits(serve, monkeypatch):
                   lambda text: None)
     assert ctx.pages
     Shop.seen.clear()
-    assert zap.scan(ctx, 20, lambda stage, done: None).startswith("Finished") and ctx.attacked and not ctx.gaps
+    assert zap.scan(ctx, 20, lambda stage, done: None).startswith("Finished") and ctx.attacked
+    assert ctx.gaps == ["Test attacks for Log4Shell. They need a callback service, which KTScan does not use."]
     assert {(f.cwe, f.url, f.param) for f in found} == {("CWE-79", shop + "app/search", "q")}
     paths = {(method, path.partition("?")[0]) for _, method, path, _ in Shop.seen}
     assert ("POST", "/app/comment") in paths  # a form that only a page away from the start page has

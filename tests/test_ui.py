@@ -1,9 +1,10 @@
+import json
 import re
 import time
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QSettings, Qt
 from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMessageBox
 
 from ktscan import zap
@@ -119,7 +120,7 @@ def test_screenshots(window, serve, tmp_path):
     details.remove.click()
     assert details.image.isNull() and len(window.db.screenshots(window.scan_id)) == len(images) - 1
     details.take.click()
-    assert not details.take.isEnabled() and not window.issues.export.isEnabled()
+    assert not details.take.isEnabled() and not window.issues.exports[".pdf"].isEnabled()
     wait_for(lambda: not window.retake)
     assert not details.image.isNull() and not window.message.text()
     assert window.db.scan(window.scan_id)["status"] == "done"
@@ -200,9 +201,9 @@ def test_logged_in_pages_are_marked(window, serve, tmp_path):
 
 
 def test_export(window, serve, tmp_path, monkeypatch):
-    assert not window.issues.export.isEnabled()
+    assert not window.issues.exports[".pdf"].isEnabled()
     scan(window, serve(Weak))
-    assert window.issues.export.isEnabled()
+    assert window.issues.exports[".pdf"].isEnabled()
     export(window, tmp_path / "r.html")
     export(window, tmp_path / "r.json")
     html = (tmp_path / "r.html").read_text()
@@ -213,13 +214,38 @@ def test_export(window, serve, tmp_path, monkeypatch):
     for name, start in (("r.PDF", b"%PDF"), ("r.docx", b"PK")):
         export(window, tmp_path / name)
         assert (tmp_path / name).read_bytes().startswith(start) and not window.message.text()
-    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(tmp_path / "chosen"), "Word report (*.docx)"))
-    window.issues.export.click()
-    assert not window.issues.export.isEnabled()
+    offered = []
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(tmp_path / "chosen"), offered.append(args[2])))
+    window.issues.exports[".docx"].click()
+    assert offered[0].endswith(f"security-report-{window.scan_id}.docx")
+    assert not window.issues.exports[".pdf"].isEnabled()
     wait_for(lambda: not window.export)
-    assert (tmp_path / "chosen.docx").exists() and window.issues.export.isEnabled()
+    assert (tmp_path / "chosen.docx").exists() and window.issues.exports[".pdf"].isEnabled()
     export(window, tmp_path / "missing" / "r.html")
     assert "Could not save" in window.message.text()
+
+
+def test_issues_can_be_left_out(window, serve, tmp_path):
+    site = serve(Weak)
+    scan(window, site)
+    issues, first = window.issues, window.scan_id
+    issues.search.setText("Environment file")
+    issues.table.selectRow(0)
+    issues.details.hide_it.click()
+    assert "1 left out of the HTML, PDF and Word reports" in issues.empty.text() and issues.details.hide_it.isChecked()
+    assert issues.filter.index(0, 2).data(Qt.ItemDataRole.UserRole) == "Left out" and not issues.grab().isNull()
+    for name in ("r.html", "r.json"):
+        export(window, tmp_path / name)
+    assert "Environment file is exposed" not in (tmp_path / "r.html").read_text()
+    kept = json.loads((tmp_path / "r.json").read_text())["issues"]
+    assert [i["kind"] for i in kept if i["hidden"]] == ["exposed-env"]
+    scan(window, site)  # the same issue is left out of the next scan too
+    assert window.scan_id != first and "1 left out" in issues.empty.text()
+    issues.table.selectRow(0)
+    issues.details.hide_it.click()
+    assert "left out" not in issues.empty.text()
+    export(window, tmp_path / "r.html")
+    assert "Environment file is exposed" in (tmp_path / "r.html").read_text()
 
 
 def test_several_sites(window, serve):

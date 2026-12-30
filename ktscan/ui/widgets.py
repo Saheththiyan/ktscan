@@ -1,8 +1,8 @@
 """Small building blocks shared by the pages."""
-from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QFontDatabase, QPainter
+from PySide6.QtCore import QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QFontDatabase, QPainter, QPalette
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QScrollArea,
-                               QStyledItemDelegate, QVBoxLayout, QWidget)
+                               QStyledItemDelegate, QStyleOptionViewItem, QVBoxLayout, QWidget)
 
 from ..scoring import SEVERITY
 
@@ -100,3 +100,25 @@ class BadgeDelegate(QStyledItemDelegate):
         painter.setPen(QColor(color))
         painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, severity)
         painter.restore()
+
+
+class ChipDelegate(QStyledItemDelegate):
+    """Paints a word in an outline before the text, if the item has one."""
+
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        if chip := index.data(Qt.ItemDataRole.UserRole):  # room for it, where an icon would be
+            option.features |= QStyleOptionViewItem.ViewItemFeature.HasDecoration
+            option.decorationSize = QSize(option.fontMetrics.horizontalAdvance(chip) + 18, 22)
+
+    def paint(self, painter, option, index):
+        super().paint(painter, option, index)
+        if chip := index.data(Qt.ItemDataRole.UserRole):
+            painter.save()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            width = option.fontMetrics.horizontalAdvance(chip) + 14
+            rect = QRectF(option.rect.x() + 8.5, option.rect.center().y() - 10.5, width, 22)
+            painter.setPen(option.palette.color(QPalette.ColorRole.PlaceholderText))
+            painter.drawRoundedRect(rect, 6, 6)
+            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, chip)
+            painter.restore()

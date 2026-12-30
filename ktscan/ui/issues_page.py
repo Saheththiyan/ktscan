@@ -1,10 +1,10 @@
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt, Signal
 from PySide6.QtGui import QGuiApplication, QPixmap
-from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QHeaderView, QLineEdit, QSplitter, QTableView,
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QHeaderView, QLineEdit, QSplitter, QTableView,
                                QVBoxLayout)
 
 from ..scoring import SEVERITIES, score_vector, version_of
-from .widgets import Badge, BadgeDelegate, Card, Page, button, label, row, scrolling, text_box
+from .widgets import Badge, BadgeDelegate, Card, ChipDelegate, Page, button, label, row, scrolling, text_box
 
 COLUMNS = ["Severity", "Score", "Issue", "Category", "Where", "Found by"]
 
@@ -35,6 +35,10 @@ class IssueModel(QAbstractTableModel):
             return issue["severity"]
         if role == Qt.ItemDataRole.UserRole and column == 0:
             return issue["severity"]
+        if role == Qt.ItemDataRole.UserRole and column == 2:
+            return "Left out" if issue["hidden"] else ""
+        if role == Qt.ItemDataRole.AccessibleTextRole and column == 2 and issue["hidden"]:
+            return f"Left out: {issue['title']}"
         if role == Qt.ItemDataRole.ToolTipRole and column in (2, 4):
             return issue["title"] if column == 2 else issue["url"]
         if role == Qt.ItemDataRole.DisplayRole:
@@ -66,9 +70,13 @@ class IssueFilter(QSortFilterProxyModel):
         return super().lessThan(left, right)
 
 
+EXPORTS = {"HTML": ".html", "PDF": ".pdf", "Word": ".docx", "JSON": ".json"}  # as on the hub
+
+
 class IssuesPage(Page):
     vector_changed = Signal(int, str)
-    export_clicked = Signal()
+    hidden_changed = Signal(int, bool)
+    export_wanted = Signal(str)  # the ending of the file
     screenshot_wanted = Signal(int)
     screenshot_removed = Signal(int)
 
@@ -94,14 +102,16 @@ class IssuesPage(Page):
         self.header.setStretch(0, 1)
         self.box.addLayout(self.header)
         self.empty = label("", "muted", wrap=True)
-        self.export = button("Export report", self.export_clicked.emit, tip="Save all issues in this scan as HTML, PDF, Word or JSON")
-        line = row(self.empty, self.export)
+        self.exports = {ending: button(name, lambda ending=ending: self.export_wanted.emit(ending),
+                                       tip=f"Save all issues in this scan as {name}") for name, ending in EXPORTS.items()}
+        line = row(self.empty, label("Export as", "muted"), *self.exports.values())
         line.setStretch(0, 1)
         self.box.addLayout(line)
 
         self.table = QTableView()
         self.table.setModel(self.filter)
         self.table.setItemDelegateForColumn(0, BadgeDelegate(self.table))
+        self.table.setItemDelegateForColumn(2, ChipDelegate(self.table))
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setShowGrid(False)
@@ -122,6 +132,7 @@ class IssuesPage(Page):
 
         self.details = Details(screenshot_of)
         self.details.vector_changed.connect(self.vector_changed)
+        self.details.hidden_changed.connect(self.hidden_changed)
         self.details.screenshot_wanted.connect(self.screenshot_wanted)
         self.details.screenshot_removed.connect(self.screenshot_removed)
         self.detail_area = scrolling(self.details)
@@ -136,7 +147,8 @@ class IssuesPage(Page):
         self.load([])
 
     def load(self, rows, running=False, exportable=False):
-        self.export.setEnabled(exportable)
+        for export in self.exports.values():
+            export.setEnabled(exportable)
         self.details.take.setEnabled(exportable)
         selected = self.details.issue_id
         self.running = running
@@ -167,7 +179,9 @@ class IssuesPage(Page):
             self.empty.setText("Scanning. Issues appear here as they are found." if self.running else
                                "No issues to show. Enter a URL above and press Scan.")
         else:
-            self.empty.setText(f"Showing {shown} of {total} issues" if shown else
+            hidden = sum(bool(issue["hidden"]) for issue in self.model.rows)
+            left_out = f"  ·  {hidden} left out of the HTML, PDF and Word reports" if hidden else ""
+            self.empty.setText(f"Showing {shown} of {total} issues{left_out}" if shown else
                                "No issues match these filters. Clear the search or turn a severity back on.")
 
     def _show_details(self, on):
@@ -188,6 +202,7 @@ class IssuesPage(Page):
 
 class Details(Card):
     vector_changed = Signal(int, str)
+    hidden_changed = Signal(int, bool)
     screenshot_wanted = Signal(int)
     screenshot_removed = Signal(int)
 
@@ -214,6 +229,10 @@ class Details(Card):
         self.box.addLayout(row(self.badge, None))
         for widget in (self.title, self.url, self.meta):
             self.box.addWidget(widget)
+        self.hide_it = QCheckBox("Leave out of the HTML, PDF and Word reports")
+        self.hide_it.setToolTip("For issues that clients should not see, such as a false positive")
+        self.hide_it.clicked.connect(lambda on: self.hidden_changed.emit(self.issue_id, on))
+        self.box.addWidget(self.hide_it)
         self.box.addSpacing(6)
         self.box.addLayout(row(label("Evidence", "cardTitle"), None, copy))
         self.box.addWidget(self.evidence, 1)
@@ -245,6 +264,7 @@ class Details(Card):
         if issue["evidence"] != self.evidence.toPlainText():
             self.evidence.setPlainText(issue["evidence"])
         self.issue_id = issue["id"]
+        self.hide_it.setChecked(bool(issue["hidden"]))
         self.image = QPixmap()
         self.image.loadFromData(self.screenshot_of(issue["id"]) or b"")
         taken = not self.image.isNull()

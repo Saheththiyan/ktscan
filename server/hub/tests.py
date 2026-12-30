@@ -364,6 +364,18 @@ class HubTest(TestCase):
         self.client.post(save, {"note": "Not real"})
         self.assertContains(self.client.get(reverse("export", args=[self.report.pk, "html"])), "Not real")
 
+    def test_what_the_desktop_app_leaves_out_is_hidden(self):
+        data = exported("https://c.example/")
+        report = Report.load(self.ann, data)
+        self.assertFalse(report.issues.filter(hidden=True).exists())
+        for issue in data["issues"]:
+            issue["hidden"] = issue["kind"] == "banner"
+        Report.load(self.ann, data)  # uploaded again
+        self.assertEqual([i.kind for i in report.issues.filter(hidden=True)], ["banner"])
+        report.issues.filter(kind="robots").update(hidden=True)  # what is hidden here stays so
+        Report.load(self.ann, data)
+        self.assertEqual({i.kind for i in report.issues.filter(hidden=True)}, {"banner", "robots"})
+
     def test_pdf(self):
         self.client.force_login(self.ann)
         address = reverse("export", args=[self.report.pk, "pdf"])

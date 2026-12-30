@@ -17,14 +17,13 @@ import subprocess
 import tempfile
 import time
 from contextlib import contextmanager
-from datetime import datetime
 from html import escape
 from pathlib import Path
 from urllib.parse import unquote, urljoin
 
 import requests
 from bs4 import BeautifulSoup, Comment
-from PySide6.QtCore import QBuffer, QRect, Qt
+from PySide6.QtCore import QBuffer, QRect
 from PySide6.QtGui import QColor, QImage, QPainter, QPen
 
 from . import devtools
@@ -161,12 +160,12 @@ class _Camera:
         if kind in ("leaked-key", "google-key"):
             return self._key(finding)
         if kind == "html-comment":
-            comments = BeautifulSoup(self._live(url)[0].text, "html.parser").find_all(
+            comments = BeautifulSoup(self._live(url).text, "html.parser").find_all(
                 string=lambda text: isinstance(text, Comment) and COMMENT_RE.search(text))
             return self._source(url, comments[0]) if comments else None
         if kind in ("mixed-content", "no-integrity"):
             addresses = re.findall(r"https?://\S+", evidence)
-            text = self._live(url)[0].text
+            text = self._live(url).text
             # A page may write //host/file or escape the address, so look for the part after the scheme.
             shown = (address.partition("://")[2] for address in addresses)
             return next((self._source(url, address) for address in shown if address in text), None)
@@ -187,7 +186,7 @@ class _Camera:
     def _window(self, url, find="", source=False, warn=False, response=None, frame_headers=None):
         """A photo of the browser window at an address, or None if it leaves the target. If find is given, that text is
         selected and framed. source shows the page's code, and warn lets the browser stop at a bad certificate.
-        frame_headers opens DevTools: it gets the response headers and returns which to frame and a note, or None."""
+        frame_headers opens DevTools: it gets the response headers and returns which to frame, or None."""
         response = response or self.ctx.client.get(url)
         if response.is_redirect:
             return None
@@ -198,15 +197,14 @@ class _Camera:
         direct = (response.url.startswith("https:") or frame_headers) and readable and not echoed
         if frame_headers and not direct:
             return None
-        requested, blocked, deadline = 0, 0, time.monotonic() + MAX_SECONDS
+        requested, deadline = 0, time.monotonic() + MAX_SECONDS
         hanging = set()  # live-update addresses that answer only when there is news, and are asked again and again
 
         def answer(route):
-            nonlocal requested, blocked
+            nonlocal requested
             requested += 1
             request = route.request
             if request.method != "GET" or _risky(request.url) or self._leaves(request):
-                blocked += 1
                 return route.abort()
             path = request.url.partition("?")[0]
             if requested == 1 and (direct or warn):
@@ -255,25 +253,23 @@ class _Camera:
             self.ctx.check_stop()
             if not warn and not self.ctx.client.in_scope(page.url.removeprefix("view-source:")):
                 return None
-            frames, note = [page.evaluate(FIND, find)] if find else [], ""
+            frames = [page.evaluate(FIND, find)] if find else []
             if frames == [None]:
                 return None
             if tools:
                 sent, received = tools.headers(response.url)
                 received = [(name, self._hide(name, value)) for name, value in received]
-                if not (chosen := frame_headers(received)):
+                if (chosen := frame_headers(received)) is None:
                     return None  # the browser got another answer, so the picture would not prove the issue
                 places = tools.show(response.url, [(name, self._hide(name, value)) for name, value in sent], received)
                 if not places:
                     return None
-                frames, note = [places[0][n] for n in chosen[0]] or [places[1]], chosen[1]
+                frames = [places[0][n] for n in chosen] or [places[1]]
             page.bring_to_front()
             page.wait_for_timeout(700)  # lets scripts and the window itself finish drawing
             self.ctx.check_stop()
-            if blocked:
-                note += f" · {blocked} requests that could change data were blocked"
             size = (devtools.WIDTH, devtools.HEIGHT) if tools else (WIDTH, HEIGHT)
-            return _photo(self.screen, frames, _now() + note, size)
+            return _photo(self.screen, frames, size)
         finally:
             context.close()
 
@@ -306,7 +302,7 @@ class _Camera:
 
     def _live(self, url):
         if url not in self.responses:
-            self.responses[url] = self.ctx.client.get(url), _now()
+            self.responses[url] = self.ctx.client.get(url)
         return self.responses[url]
 
     def _source(self, url, text):
@@ -316,7 +312,7 @@ class _Camera:
 
     def _key(self, finding):
         """The leaked key where it stands in the file, or None if it is no longer there."""
-        response, _ = self._live(finding.url)
+        response = self._live(finding.url)
         is_page = "html" in response.headers.get("Content-Type", "")
         if not is_page:
             response.encoding = "utf-8"
@@ -333,15 +329,14 @@ class _Camera:
         address, without = setter.groups() if setter else (finding.url, None)
         if "[hidden]" in address:
             return None
-        live = (self.ctx.client.get(address, login=False), _now()) if without else self._live(address)
-        for response in (*live[0].history, live[0]):
+        live = self.ctx.client.get(address, login=False) if without else self._live(address)
+        for response in (*live.history, live):
             for kind, shown, name in weak_cookies(response):
                 if (kind, name) == (finding.kind, finding.param):
-                    note = f"Cookie {name}", f"{FLAGS[kind]} is not set"
                     # A cookie often gets another date or value each time, so DevTools is asked for the flag alone.
                     lacks = re.compile(rf"^{re.escape(name)}=(?!.*;\s*{FLAGS[kind]}\b)", re.I)
-                    return (None if without else self._devtools(response, lacks, note=note)) or self._headers(
-                        response.url, shown, note=note, live=(response, live[1]))
+                    return (None if without else self._devtools(response, lacks)) or self._headers(
+                        response.url, shown, note=(f"Cookie {name}", f"{FLAGS[kind]} is not set"), live=response)
 
     def _hide(self, name, value):
         """The value of a header without anything that logs someone in."""
@@ -351,15 +346,13 @@ class _Camera:
             return "[value hidden]"
         return self.ctx.client.session.redact(value)
 
-    def _devtools(self, response, important, absent=None, note=None):
+    def _devtools(self, response, important, absent=None):
         """The page with DevTools open at its headers, or None if that does not prove the issue."""
         def choose(headers):
             names = {name.lower() for name, _ in headers}
-            missing = absent and absent.lower() not in names
-            text = (absent, "not sent by the server") if missing else note
             found = [n for n, (name, value) in enumerate(headers) if _matches(important, name, value)]
             # Unlike a missing header, a missing flag is proof only next to the cookie it belongs to.
-            return (found, f" · {text[0]}: {text[1]}" if text else "") if found or missing else None
+            return found if found or absent and absent.lower() not in names else None
         try:
             return self._window(response.url, response=response, frame_headers=choose)
         except devtools.DevToolsError as error:
@@ -367,8 +360,8 @@ class _Camera:
 
     def _headers(self, url, important, absent=None, note=None, sent=None, live=None):
         """The headers the server sent. Lines that occur in important are marked, and so is the one that is absent."""
-        response, when = live or ((self.ctx.client.get(url, headers=sent), _now()) if sent else self._live(url))
-        if not sent and not live and (image := self._devtools(response, important, absent, note)):
+        response = live or (self.ctx.client.get(url, headers=sent) if sent else self._live(url))
+        if not sent and not live and (image := self._devtools(response, important, absent)):
             return image
         rows = []
         for name, value in response.raw.headers.items():
@@ -382,7 +375,7 @@ class _Camera:
         status = f"{response.status_code} {response.reason or ''}"
         self.paper.set_content(f"<!DOCTYPE html><style>{STYLE}</style><h2>Request</h2><table>{request}</table>"
                                f"<h2>Response: {self._safe(status)}</h2><table>{''.join(rows)}</table>")
-        return _caption(QImage.fromData(self.paper.locator("body").screenshot()), when)
+        return self.paper.locator("body").screenshot()
 
     def _row(self, name, value, mark=""):
         return f"<tr class='{mark}'><td>{self._safe(name)}</td><td>{self._safe(value)}</td></tr>"
@@ -400,7 +393,7 @@ class _Camera:
                 seen = clue.search(BeautifulSoup(page.text, "html.parser").get_text(" "))
                 return seen and self._window(page.url, seen[0]) or self._window(page.url, match[0], source=True)
         missing = urljoin(self.ctx.target.url, "/" + secrets.token_hex(8))  # many servers sign their error pages
-        if match := clue.search(BeautifulSoup(self._live(missing)[0].text, "html.parser").get_text()):
+        if match := clue.search(BeautifulSoup(self._live(missing).text, "html.parser").get_text()):
             return self._window(missing, match[0])
         for page in self.ctx.pages:
             if any(clue.search(value) for value in page.headers.values()):
@@ -435,7 +428,7 @@ def _matches(important, name, value):
     return f"{name}: {value}".lower() in important.lower()  # over HTTP/2 the names are in small letters
 
 
-def _photo(screen, frames, text, size):
+def _photo(screen, frames, size):
     """Read the virtual screen, which is a file in X's own image format, and frame the evidence in red."""
     data = screen.read_bytes()
     header = struct.unpack(">25I", data[:100])
@@ -447,30 +440,14 @@ def _photo(screen, frames, text, size):
     for frame in frames:
         painter.drawRect(QRect(*map(round, frame)).adjusted(-6, -5, 6, 5) & image.rect().adjusted(1, 1, -3, -3))
     painter.end()
-    return _caption(image, text)
+    return _png(image)
 
 
-def _caption(image, text):
-    """Add the time below the picture, outside it, and return a PNG."""
-    result = QImage(image.width(), image.height() + 28, QImage.Format.Format_RGB32)
-    result.fill(QColor("#212b28"))
-    painter = QPainter(result)
-    painter.drawImage(0, 0, image)
-    painter.setPen(QColor("#ffffff"))
-    font = painter.font()
-    font.setPixelSize(14)
-    painter.setFont(font)
-    painter.drawText(QRect(12, image.height(), image.width() - 24, 28), Qt.AlignmentFlag.AlignVCenter,
-                     f"{text} · KTScan")
-    painter.end()
+def _png(image):
     buffer = QBuffer()
     buffer.open(QBuffer.OpenModeFlag.WriteOnly)
-    result.save(buffer, "PNG")
+    image.save(buffer, "PNG")
     return bytes(buffer.data())
-
-
-def _now():
-    return datetime.now().astimezone().strftime("Captured %Y-%m-%d %H:%M:%S %Z")
 
 
 def _is_private(host):
