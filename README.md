@@ -62,6 +62,7 @@ Tick **Deep scan** to also run [OWASP ZAP](https://www.zaproxy.org/), which send
 
 - Only run it if your agreement with the client covers test attacks, on a system that can take it.
 - It stays on the target, obeys the same request limit, and skips addresses that look like they log out, delete something or change a password. Attacks that could crash the server are left out.
+- Log4Shell is not tested, because that needs a callback service on the internet. The report says so.
 - Install it first: `sudo apt install zaproxy`. KTScan tells you if it is missing.
 - Its findings have written evidence but no screenshot. They are marked **Found by OWASP ZAP** and, like all automated results, should be confirmed by hand.
 

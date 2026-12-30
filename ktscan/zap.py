@@ -169,8 +169,7 @@ def scan(ctx, rate, on_progress):
             started = time.monotonic()
             attack = zap.call("ascan/action/scan", contextId=context, recurse="true")["scan"]
             _wait(ctx, zap, "ascan", attack, lambda done: on_progress("Sending test attacks", done))
-            if unfinished := _unfinished(zap, attack):
-                ctx.gap(f"Test attacks that ran out of time: {', '.join(unfinished)}.")
+            _note_unfinished(ctx, zap, attack)
             minutes = (time.monotonic() - started) / 60
         finally:
             _report(ctx, zap)
@@ -179,11 +178,16 @@ def scan(ctx, rate, on_progress):
         return f"Finished after {max(1, round(minutes))} minute(s)."
 
 
-def _unfinished(zap, attack):
-    """Names of the rules that a time limit cut short."""
+def _note_unfinished(ctx, zap, attack):
+    """Put the rules that ZAP skipped or cut short in the report, with the reason that ZAP gives."""
     hosts = zap.call("ascan/view/scanProgress", scanId=attack)["scanProgress"]
     plugins = [plugin["Plugin"] for host in hosts if isinstance(host, dict) for plugin in host["HostProcess"]]
-    return [name for name, _, _, state, *_ in plugins if state != "Complete"]
+    states = {name: state for name, _, _, state, *_ in plugins if state != "Complete"}
+    if uncalled := [name for name, state in states.items() if "OAST" in state]:  # ZAP's word for a callback service
+        ctx.gap(f"Test attacks for {', '.join(uncalled)}. They need a callback service, which KTScan does not use.")
+    if others := [f"{name} ({state.removeprefix('Skipped, ').rstrip('.')})" for name, state in states.items()
+                  if name not in uncalled]:
+        ctx.gap(f"Test attacks that were skipped or cut short: {', '.join(others)}.")
 
 
 def _report(ctx, zap):
