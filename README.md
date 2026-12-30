@@ -31,7 +31,7 @@ It also runs on Ubuntu 24.04, and should run on Debian. Windows and macOS are no
    To test an API, enter the address of its OpenAPI or Swagger description in JSON, such as `https://example.com/openapi.json`. KTScan then requests the addresses in it that need no values and do not look like they change something.
 3. Open **Issues**, select a row to see evidence and the fix, and edit its CVSS vector if the default does not fit.
 4. At the end of a scan, KTScan takes a screenshot for each issue that can be shown. You can view, retake or remove it.
-5. Press **Export report** to save the scan, with its screenshots, as HTML (print it from a browser to get a PDF) or JSON.
+5. Press **Export report** to save the scan, with its screenshots, as HTML, PDF, Word or JSON.
 6. Scans are saved automatically. In **History**, sort them into folders and subfolders by dragging them or with **Move to**. Hold Ctrl or Shift to select several scans and delete them together. Deleting a folder moves its contents up a level and never deletes scans.
 
 **Logged-in scan** (optional): paste a cookie or `Authorization` header, then press **Test session**. It is sent only to the target host and is never saved. Use a test account.
@@ -103,10 +103,13 @@ KTScan opens the site in a real Chromium or Chrome window on an invisible screen
 
 - **Pages:** error pages, directory listings and exposed files such as `.env` are shown as a visitor sees them.
 - **Versions, leaked keys and code:** the file or page source that contains the text is opened, with the text selected and framed in red.
-- **Headers and cookies:** the server's request and response are listed, with the weak or missing header marked.
+- **Headers and cookies:** the browser's own developer tools are open at **Network > Headers**. The weak header is framed. If a header is missing, the whole list is framed and the line below the picture names it. When that is not possible, for example because the list is too long for the screen, KTScan shows the request and response as a table.
+
+  ![The demo site next to the developer tools, with its response headers framed because Content-Security-Policy is missing](docs/headers.png)
+
 - **No picture:** issues that a browser cannot show, such as an old TLS version, or a version whose source is not found again, have written evidence only.
 
-**Screenshots show real passwords and keys that the site exposes, and logged-in pages can show personal data. Send reports only to the owner of the site, over a secure channel.** Your own pasted login is not sent to other sites, and it is hidden if a page repeats it.
+**Screenshots show real passwords and keys that the site exposes, and logged-in pages can show personal data. Send reports only to the owner of the site, over a secure channel.** Your own pasted login is not sent to other sites. It is hidden in the developer tools and if a page repeats it, and so are the values of all cookies.
 
 Pages load content from other sites, such as fonts and scripts, as they would for a visitor. Requests that could change data, such as form submissions, are blocked. Screenshots need Xvfb and Chromium or Google Chrome, which `install.sh` adds, and do not work when the app runs as root. You can turn them off in **Settings**.
 
@@ -122,7 +125,8 @@ KTScan Hub is an optional web app, in [`server/`](server), where a team keeps it
 - Uploading a report again updates it on the hub and keeps the notes written there.
 - Each report is compared with your last finished scan of the same address before it. It shows which issues are new, which were found before, and which were not found again. Not found does not prove fixed: the scan may have looked in fewer places.
 - Notes on an issue carry over to the next scan that finds it.
-- Tick **Leave out of the HTML report** on an issue that clients should not see, such as a false positive. It stays visible in the hub and in the JSON export. The tick carries over to the next scan, unless the issue scores higher there or its evidence changed.
+- Reports can be exported as HTML, PDF, Word or JSON.
+- Tick **Leave out of the HTML, PDF and Word reports** on an issue that clients should not see, such as a false positive. It stays visible in the hub and in the JSON export. The tick carries over to the next scan, unless the issue scores higher there or its evidence changed.
 - Deleting a report in one place does not delete it in the other.
 - The address must start with `https://`, except for a hub on your own computer.
 

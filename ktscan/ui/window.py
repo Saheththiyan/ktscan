@@ -7,12 +7,15 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QFileDialo
 from .. import hub, report, tools, zap
 from ..issues import Finding
 from ..net import MAX_TARGETS, Session, parse_target, parse_targets
-from ..runner import ChecksJob, HubJob, Runner, ScreenshotJob, SessionTest, TemplatesJob
+from ..runner import ChecksJob, ExportJob, HubJob, Runner, ScreenshotJob, SessionTest, TemplatesJob
 from . import theme
 from .issues_page import IssuesPage
 from .pages import HistoryPage, OverviewPage, SettingsPage
 from .tools_page import ToolsPage
 from .widgets import button, label, row
+
+EXPORTS = {"HTML report (*.html)": ".html", "PDF report (*.pdf)": ".pdf", "Word report (*.docx)": ".docx",
+           "JSON data (*.json)": ".json"}
 
 
 class Window(QMainWindow):
@@ -24,7 +27,7 @@ class Window(QMainWindow):
         self.scan_id = None
         self.session_test = None
         self.retake = None
-        self.hub_test = self.upload = None
+        self.hub_test = self.upload = self.export = None
         self.setWindowTitle("KTScan")
         self.resize(1320, 840)
         self.setMinimumSize(1120, 680)
@@ -400,12 +403,11 @@ class Window(QMainWindow):
     def _choose_export(self):
         name = Path.home() / f"security-report-{self.scan_id}.html"
         path, kind = QFileDialog.getSaveFileName(self, "Export report", str(name),
-                                                 "HTML report (*.html);;JSON data (*.json)")
+                                                 ";;".join(EXPORTS))
         if path:
             path = Path(path)
-            suffix = ".json" if "json" in kind else ".html"
-            if path.suffix.lower() not in (".html", ".json"):
-                path = path.with_name(path.name + suffix)
+            if path.suffix.lower() not in EXPORTS.values():
+                path = path.with_name(path.name + EXPORTS[kind])
                 if path.exists():  # the dialog only asked about the name without its ending
                     return self._show_message(f"{path} already exists. Choose another name.")
             self.export_report(path)
@@ -450,14 +452,21 @@ class Window(QMainWindow):
         self.history.say(message, "good" if status == "done" else "error", address=self.upload.address)
 
     def export_report(self, path):
-        write = report.to_json if path.suffix.lower() == ".json" else report.to_html
-        text = write(*self._report_of(self.scan_id))
-        try:
-            path.write_text(text, encoding="utf-8")
-        except OSError as error:
-            return self._show_message(f"Could not save the report: {error.strerror}.")
         self._show_message("")
-        self.statusBar().showMessage(f"Report saved to {path}", 10000)
+        self.statusBar().showMessage("Saving the report…")
+        self.export = ExportJob(path, self._report_of(self.scan_id))
+        self.export.finished.connect(self._exported)
+        self.refresh()
+        self.export.start()
+
+    def _exported(self, status, message):
+        self.export = None
+        self.statusBar().clearMessage()
+        if status == "done":
+            self.statusBar().showMessage(message, 10000)
+        else:
+            self._show_message(message)
+        self.refresh()
 
     def refresh(self):
         scan = self.db.scan(self.scan_id) if self.scan_id else None
@@ -467,7 +476,7 @@ class Window(QMainWindow):
         self.tools.load(report.tool_results(scan, findings) if scan else [])
         # A report made mid-scan would look complete when it is not.
         self.issues.load(findings, bool(self.runner.current),
-                         bool(scan) and not self.runner.current and not self.retake)
+                         bool(scan) and not self.runner.current and not self.retake and not self.export)
 
     def _sync(self):
         running = bool(self.runner.current)

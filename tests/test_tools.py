@@ -20,7 +20,7 @@ from ktscan.issues import make
 from ktscan.net import Client, Session, Stopped, parse_target
 import demo_site
 from test_core import Strict, Weak, serve  # noqa: F401
-from test_ui import scan, wait_for, window  # noqa: F401
+from test_ui import export, scan, wait_for, window  # noqa: F401
 
 SECRET = "supersecretvalue"
 WORDS = "admin\nlogin\nlogout\nnothing\ndelete-all\n"
@@ -750,7 +750,7 @@ def test_ticked_tools_run_in_the_scan_and_show_their_results(window, serve, fake
     assert "ffuf" not in window.overview.status.text()  # the log and the Tools page say what each tool found
     assert "ffuf: 2 new address(es) listed." in window.overview.log.toPlainText()
 
-    window.export_report(tmp_path / "r.html")
+    export(window, tmp_path / "r.html")
     html = (tmp_path / "r.html").read_text()
     results = html.partition("<h2>Tool results</h2>")[2].partition("<h2>")[0]
     for text in ("<h3>Port scan</h3>", "<td>80/tcp</td>", "<h3>ffuf</h3>", "answered 403", "-fc 500"):

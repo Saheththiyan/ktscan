@@ -94,7 +94,7 @@ class IssuesPage(Page):
         self.header.setStretch(0, 1)
         self.box.addLayout(self.header)
         self.empty = label("", "muted", wrap=True)
-        self.export = button("Export report", self.export_clicked.emit, tip="Save all issues in this scan as HTML or JSON")
+        self.export = button("Export report", self.export_clicked.emit, tip="Save all issues in this scan as HTML, PDF, Word or JSON")
         line = row(self.empty, self.export)
         line.setStretch(0, 1)
         self.box.addLayout(line)

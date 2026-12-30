@@ -53,7 +53,7 @@ b, h1, h2, h3, h4 { font-weight: 600; }
 /* Blocks */
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; } .row > .grow { flex: 1 1 240px; }
 .top { display: flex; flex-wrap: wrap; gap: 14px 24px; justify-content: space-between; align-items: start; }
-.top > :first-child { flex: 1 1 380px; } .top h1, .top p, .path { margin: 0 0 6px; }
+.top + .message { margin-top: 14px; } .top > :first-child { flex: 1 1 380px; } .top h1, .top p, .path { margin: 0 0 6px; }
 .columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 12px; margin: 14px 0; } .columns .card { margin: 0; }
 .card, .tiles div { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }
 .card { margin: 14px 0; } .card > :first-child { margin-top: 0; } .card > :last-child { margin-bottom: 0; }

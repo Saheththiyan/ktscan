@@ -17,6 +17,7 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 
 from ktscan import report as shared
+from ktscan.documents import DocumentError
 from ktscan.scoring import SEVERITIES, severity_for
 
 from .forms import IssueForm, PersonForm, TokenForm
@@ -125,7 +126,7 @@ def report(request, pk):
         issue.evidence_html = mark_safe(shared.evidence_html({"kind": issue.kind, "evidence": issue.evidence}))
         issue.opened = str(issue.pk) == request.GET.get("open")
     return render(request, "hub/report.html", {
-        "report": found, "issues": shown, "show": show, "before": before,
+        "report": found, "formats": [("html", "HTML"), ("pdf", "PDF"), ("docx", "Word"), ("json", "JSON")], "issues": shown, "show": show, "before": before,
         "hidden": sum(issue.hidden for issue in groups[""]),
         "filters": [(name, names[name], len(issues)) for name, issues in groups.items()],
         "counts": [(severity, total, unsure.strip("()")) for severity in SEVERITIES
@@ -143,18 +144,25 @@ def delete_report(request, pk):
     return redirect("reports")
 
 
+FILE_TYPES = {"html": "text/html; charset=utf-8", "pdf": "application/pdf", "json": "application/json",
+              "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
+
+
 def export(request, pk, kind):
-    """The same files as the desktop app writes, with the notes. The JSON has every issue, the HTML not the hidden ones."""
+    """The same files as the desktop app writes, with the notes. The JSON has every issue, the others not the hidden ones."""
+    if kind not in FILE_TYPES:
+        raise Http404
     found = get_object_or_404(Report.visible_to(request.user), pk=pk)
     issues = list(found.issues.values("id", *ISSUE_FIELDS, "note", "hidden"))
+    if kind != "json":
+        issues = [issue for issue in issues if not issue["hidden"]]
     images = dict(found.issues.filter(screenshot__isnull=False).values_list("pk", "screenshot"))
-    if kind == "json":
-        text = shared.to_json(found.scan, issues, found.technologies, found.pages, images)
-    elif kind == "html":
-        text = shared.to_html(found.scan, [issue for issue in issues if not issue["hidden"]], found.technologies, found.pages, images)
-    else:
-        raise Http404
-    return HttpResponse(text, content_type={"json": "application/json", "html": "text/html; charset=utf-8"}[kind],
+    try:
+        file = shared.export(kind, found.scan, issues, found.technologies, found.pages, images)
+    except DocumentError:
+        messages.error(request, "This server cannot make this kind of file yet. Ask whoever looks after it to update it.")
+        return redirect("report", pk=found.pk)
+    return HttpResponse(file, content_type=FILE_TYPES[kind],
                         headers={"Content-Disposition": f'attachment; filename="security-report-{found.pk}.{kind}"'})
 
 
@@ -164,7 +172,7 @@ def review(request, pk):
     form = IssueForm(request.POST, instance=issue)
     if form.is_valid():
         form.save()
-        messages.success(request, f"Saved. “{issue.title}” is {'left out of' if issue.hidden else 'in'} the HTML report.")
+        messages.success(request, f"Saved. “{issue.title}” is {'left out of' if issue.hidden else 'in'} the HTML, PDF and Word reports.")
     else:
         messages.error(request, "Not saved. " + " ".join(text for texts in form.errors.values() for text in texts))
     show = request.POST.get("showing", "")
