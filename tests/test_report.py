@@ -114,3 +114,26 @@ def test_pdf_loads_nothing_from_outside(tmp_path, caplog):
     assert b"/Image" not in to_pdf(f"<img src='{(tmp_path / 'x.png').as_uri()}'>")
     to_pdf("<img src='data:image/png;base64,c2VjcmV0'>")
     assert "c2VjcmV0" not in caplog.text  # a screenshot can hold secrets, which do not belong in a log
+
+
+def test_left_out_issues_come_back_when_they_change():
+    db = Database(":memory:")
+
+    def scan(address="https://a.example/", evidence="Server: x", vector=None):
+        scan_id = db.new_scan(address)
+        db.add_finding(scan_id, make("banner", address, evidence, "test"))
+        if vector:
+            db.set_vector(db.findings(scan_id)[0]["id"], vector)
+        db.keep_hidden(scan_id)
+        return db.findings(scan_id)[0]
+    seen = "Seen on {} pages. Example from the first:\nServer: x\n\nPages:\n{}"
+    first = scan(evidence=seen.format(2, "a\nb"))
+    assert not first["hidden"]
+    db.set_hidden(first["id"], True)
+    assert scan(evidence=seen.format(3, "a\nb\nc"))["hidden"]
+    assert not scan("https://b.example/", seen.format(2, "a\nb"))["hidden"]
+    worse = "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+    changed = scan(evidence="Server: y")
+    assert not changed["hidden"]
+    db.set_hidden(changed["id"], True)
+    assert not scan(evidence="Server: y", vector=worse)["hidden"]

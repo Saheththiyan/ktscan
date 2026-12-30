@@ -1,9 +1,10 @@
+import json
 import re
 import time
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QSettings, Qt
 from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMessageBox
 
 from ktscan import zap
@@ -222,6 +223,29 @@ def test_export(window, serve, tmp_path, monkeypatch):
     assert (tmp_path / "chosen.docx").exists() and window.issues.exports[".pdf"].isEnabled()
     export(window, tmp_path / "missing" / "r.html")
     assert "Could not save" in window.message.text()
+
+
+def test_issues_can_be_left_out(window, serve, tmp_path):
+    site = serve(Weak)
+    scan(window, site)
+    issues, first = window.issues, window.scan_id
+    issues.search.setText("Environment file")
+    issues.table.selectRow(0)
+    issues.details.hide_it.click()
+    assert "1 left out of the HTML, PDF and Word reports" in issues.empty.text() and issues.details.hide_it.isChecked()
+    assert issues.filter.index(0, 2).data(Qt.ItemDataRole.UserRole) == "Left out" and not issues.grab().isNull()
+    for name in ("r.html", "r.json"):
+        export(window, tmp_path / name)
+    assert "Environment file is exposed" not in (tmp_path / "r.html").read_text()
+    kept = json.loads((tmp_path / "r.json").read_text())["issues"]
+    assert [i["kind"] for i in kept if i["hidden"]] == ["exposed-env"]
+    scan(window, site)  # the same issue is left out of the next scan too
+    assert window.scan_id != first and "1 left out" in issues.empty.text()
+    issues.table.selectRow(0)
+    issues.details.hide_it.click()
+    assert "left out" not in issues.empty.text()
+    export(window, tmp_path / "r.html")
+    assert "Environment file is exposed" in (tmp_path / "r.html").read_text()
 
 
 def test_several_sites(window, serve):

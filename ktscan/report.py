@@ -38,7 +38,7 @@ def to_json(scan, findings, technologies, pages, screenshots={}, folder=None):
         "technologies": [{k: t[k] for k in t.keys() if k not in skip} for t in technologies],
         "pages": [dict(page) for page in pages],
         "coverage": json.loads(scan["coverage"] or "null"),
-        "issues": [{k: f[k] for k in f.keys() if k not in skip}
+        "issues": [{k: f[k] for k in f.keys() if k not in skip} | {"hidden": bool(f["hidden"])}
                    | ({"screenshot": b64encode(screenshots[f["id"]]).decode()} if f["id"] in screenshots else {})
                    for f in findings],
     }, indent=2, ensure_ascii=False)
@@ -209,8 +209,10 @@ FORMATS = ("html", "pdf", "docx", "json")
 
 
 def export(kind, *data):
-    """The bytes of a file in one of FORMATS. May raise documents.DocumentError."""
+    """The bytes of a file in one of FORMATS. The JSON has every issue, the others not the hidden ones. May raise
+    documents.DocumentError."""
     if kind == "json":
         return to_json(*data).encode()
-    html = to_html(*data)
+    scan, findings, *rest = data
+    html = to_html(scan, [f for f in findings if not f["hidden"]], *rest)
     return {"html": str.encode, "pdf": to_pdf, "docx": to_docx}[kind](html)

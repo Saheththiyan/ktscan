@@ -149,13 +149,11 @@ FILE_TYPES = {"html": "text/html; charset=utf-8", "pdf": "application/pdf", "jso
 
 
 def export(request, pk, kind):
-    """The same files as the desktop app writes, with the notes. The JSON has every issue, the others not the hidden ones."""
+    """The same files as the desktop app writes, with the notes."""
     if kind not in FILE_TYPES:
         raise Http404
     found = get_object_or_404(Report.visible_to(request.user), pk=pk)
     issues = list(found.issues.values("id", *ISSUE_FIELDS, "note", "hidden"))
-    if kind != "json":
-        issues = [issue for issue in issues if not issue["hidden"]]
     images = dict(found.issues.filter(screenshot__isnull=False).values_list("pk", "screenshot"))
     try:
         file = shared.export(kind, found.scan, issues, found.technologies, found.pages, images)

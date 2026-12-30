@@ -31,7 +31,7 @@ It also runs on Ubuntu 24.04, and should run on Debian. Windows and macOS are no
    To test an API, enter the address of its OpenAPI or Swagger description in JSON, such as `https://example.com/openapi.json`. KTScan then requests the addresses in it that need no values and do not look like they change something.
 3. Open **Issues**, select a row to see evidence and the fix, and edit its CVSS vector if the default does not fit.
 4. At the end of a scan, KTScan takes a screenshot for each issue that can be shown. You can view, retake or remove it.
-5. Next to **Export as**, press **HTML**, **PDF**, **Word** or **JSON** to save the scan with its screenshots.
+5. Next to **Export as**, press **HTML**, **PDF**, **Word** or **JSON** to save the scan with its screenshots. To keep an issue that clients should not see, such as a false positive, out of the HTML, PDF and Word files, select it and tick **Leave out of the HTML, PDF and Word reports**. The next scan of the same address leaves it out too, unless the issue scores higher or its evidence changed.
 6. Scans are saved automatically. In **History**, sort them into folders and subfolders by dragging them or with **Move to**. Hold Ctrl or Shift to select several scans and delete them together. Deleting a folder moves its contents up a level and never deletes scans.
 
 **Logged-in scan** (optional): paste a cookie or `Authorization` header, then press **Test session**. It is sent only to the target host and is never saved. Use a test account.
@@ -127,6 +127,7 @@ KTScan Hub is an optional web app, in [`server/`](server), where a team keeps it
 - Each report is compared with your last finished scan of the same address before it. It shows which issues are new, which were found before, and which were not found again. Not found does not prove fixed: the scan may have looked in fewer places.
 - Notes on an issue carry over to the next scan that finds it.
 - Reports can be exported as HTML, PDF, Word or JSON.
+- Issues left out in KTScan are left out on the hub too. To bring one back after an upload, untick it on the hub.
 - Tick **Leave out of the HTML, PDF and Word reports** on an issue that clients should not see, such as a false positive. It stays visible in the hub and in the JSON export. The tick carries over to the next scan, unless the issue scores higher there or its evidence changed.
 - Deleting a report in one place does not delete it in the other.
 - The address must start with `https://`, except for a hub on your own computer.

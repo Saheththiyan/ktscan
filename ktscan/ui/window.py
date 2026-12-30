@@ -55,6 +55,7 @@ class Window(QMainWindow):
         self.refresh_timer.timeout.connect(self.refresh)
         self.overview.severity_clicked.connect(self._open_severity)
         self.issues.vector_changed.connect(self._set_vector)
+        self.issues.hidden_changed.connect(self._set_hidden)
         self.issues.export_wanted.connect(self._choose_export)
         self.issues.screenshot_wanted.connect(self._take_screenshot)
         self.issues.screenshot_removed.connect(self._remove_screenshot)
@@ -284,6 +285,7 @@ class Window(QMainWindow):
             self.refresh_timer.start()
 
     def _job_finished(self, scan_id, status):
+        self.db.keep_hidden(scan_id)
         self._store(self.db.set_status, scan_id, status)
         self._load_history()
 
@@ -395,6 +397,10 @@ class Window(QMainWindow):
 
     def _set_vector(self, finding_id, vector):
         self.db.set_vector(finding_id, vector)
+        self.refresh()
+
+    def _set_hidden(self, finding_id, hidden):
+        self.db.set_hidden(finding_id, hidden)
         self.refresh()
 
     def _choose_export(self, ending):

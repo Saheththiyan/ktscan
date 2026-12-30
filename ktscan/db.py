@@ -37,6 +37,7 @@ SCAN_COLUMNS = {
     "coverage": "TEXT NOT NULL DEFAULT ''",  # JSON, as ChecksJob builds it; empty in scans made before it existed
     "uploaded_at": "TEXT NOT NULL DEFAULT ''",  # the last time it was sent to the hub
 }
+FINDING_COLUMNS = {"hidden": "INTEGER NOT NULL DEFAULT 0"}  # left out of the HTML, PDF and Word reports
 PAGE_COLUMNS = {"access": "TEXT NOT NULL DEFAULT ''"}
 # How a page looks to a visitor who is not logged in. Empty means the scan had no login.
 ACCESS = {"login": "Only with the login", "changes": "Public, but different with the login",
@@ -45,6 +46,21 @@ STATUS = {"running": "Running", "done": "Complete", "stopped": "Stopped early", 
 # Two tools seeing the same version give the same text, so it is kept once.
 VERSION_KINDS = ("known-cves", "eol", "outdated")
 CONFIDENCE = ["Unconfirmed", "Likely", "Confirmed"]
+
+
+def still_hidden(before, now):
+    """Whether an issue that was left out of the reports stays out in the next scan. It does not if it got worse or its
+    evidence changed, because the client's report would then miss something new."""
+    return bool(before["hidden"] and now["score"] <= before["score"]
+                and _example(now["evidence"]) == _example(before["evidence"]))
+
+
+def _example(evidence):
+    """The evidence without the pages it was seen on (see each_page), because these differ from scan to scan."""
+    if not evidence.startswith("Seen on "):
+        return evidence
+    text = evidence.partition("\n")[2]
+    return text.rpartition("\n\nPages:\n")[0] or text
 
 
 class Database:
@@ -62,7 +78,7 @@ class Database:
     def _upgrade(self):
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
-            for table, columns in (("scans", SCAN_COLUMNS), ("pages", PAGE_COLUMNS)):
+            for table, columns in (("scans", SCAN_COLUMNS), ("findings", FINDING_COLUMNS), ("pages", PAGE_COLUMNS)):
                 existing = {row["name"] for row in self.db.execute(f"PRAGMA table_info({table})")}
                 for name, definition in columns.items():
                     if name not in existing:
@@ -209,6 +225,19 @@ class Database:
         score, severity = score_vector(vector)
         self.db.execute("UPDATE findings SET vector = ?, score = ?, severity = ? WHERE id = ?",
                         (vector, score, severity, finding_id))
+
+    def set_hidden(self, finding_id, hidden):
+        self.db.execute("UPDATE findings SET hidden = ? WHERE id = ?", (hidden, finding_id))
+
+    def keep_hidden(self, scan_id):
+        """Leave out what was left out in the scan of this address that last found it."""
+        for now in self.findings(scan_id):
+            before = self.db.execute(
+                "SELECT f.* FROM findings f JOIN scans s ON s.id = f.scan_id WHERE f.scan_id < ? AND f.kind = ? "
+                "AND f.url = ? AND f.param = ? AND s.url = (SELECT url FROM scans WHERE id = ?) ORDER BY s.id DESC",
+                (scan_id, now["kind"], now["url"], now["param"], scan_id)).fetchone()
+            if before and still_hidden(before, now):
+                self.set_hidden(now["id"], True)
 
     def add_technology(self, scan_id, name, version, cpe, source):
         self.db.execute("INSERT OR IGNORE INTO technologies VALUES (?, ?, ?, ?, ?)",
