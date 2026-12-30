@@ -888,7 +888,7 @@ def _run_wpscan(ctx, key, values, rate, progress, folder):
     try:
         _execute(ctx.client.stop, ["wpscan", "--update", "--no-banner"], folder, home=home)
     except ToolError as error:
-        if not any(home.rglob("metadata.json")):
+        if not any(home.rglob(".last_update")):  # WPScan writes it once all its files have arrived
             raise ToolError(f"WPScan needs its data from wpscan.org, which could not be downloaded. {error}") from None
         ctx.gap("The data of WPScan could not be updated, so it may not know the newest versions.")
     progress(0, 0, "WPScan")
