@@ -152,13 +152,16 @@ class HubTest(TestCase):
             self.assertEqual(self.client.get("/reports/", {"q": wanted}).context["total"], total, wanted)
         self.client.force_login(self.ann)
         self.assertEqual([folder.name for folder in self.client.get("/reports/").context["top"].folders], ["Client"])
+        Report.load(self.ann, exported("https://clean.example/") | {"issues": []})
+        page = self.client.get("/reports/", {"q": "clean.example"})
+        self.assertContains(page, "<span>None</span><span>Complete</span>")  # the same words as in the desktop's History
 
     def test_notes_are_kept_and_exported(self):
         self.client.force_login(self.ann)
         page = reverse("report", args=[self.report.pk])
         response = self.client.post(reverse("review", args=[self.git.pk]), {"note": f"Agreed {NASTY}"})
         self.assertRedirects(response, f"{page}?open={self.git.pk}#issue-{self.git.pk}")
-        self.assertContains(self.client.get(response.url), "<details class=\"card issue\" id=\"issue-%d\" open>" % self.git.pk)
+        self.assertContains(self.client.get(response.url), "<details class=\"issue\" id=\"issue-%d\" open>" % self.git.pk)
         html = self.client.get(reverse("export", args=[self.report.pk, "html"])).content.decode()
         self.assertIn("<strong>Notes:</strong> Agreed &lt;script&gt;", html)
         self.assertEqual(html.count("Notes:"), 1)  # not on the issues without any

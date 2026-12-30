@@ -4,7 +4,7 @@
 <link rel="stylesheet" href="{% static 'hub/hub.css' %}"></head>
 {% if user.is_authenticated %}{% with here=request.resolver_match.url_name %}<body class="inside">
 <a class="skip" href="#main">Skip to the content</a>
-<header class="side"><a class="brand" href="{% url 'dashboard' %}"><img src="{% static 'hub/logo.svg' %}" width="30" height="30" alt="">KTScan Hub</a>
+<header class="side"><a class="brand" href="{% url 'dashboard' %}">KTScan Hub</a>
 <nav aria-label="Main">
 <a href="{% url 'dashboard' %}"{% if here == "dashboard" %} aria-current="page"{% endif %}>{% icon "dashboard" %}Dashboard</a>
 <a href="{% url 'reports' %}"{% if here == "reports" or here == "report" %} aria-current="page"{% endif %}>{% icon "reports" %}Reports</a>

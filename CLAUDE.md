@@ -78,7 +78,7 @@ Models: `Report` (one scan, with its owner and folder path), `Issue` (one findin
 - The dashboard answers "which sites need work now": each site once, by its latest finished scan, compared with the one before. A site is one address scanned by one person. Older reports must not count there. Nothing about it is stored.
 - `DEBUG` stays off, also with `KTSCAN_HUB_DEV=1`. Every missing or forbidden page, admin pages included, gives the same 404, which says nothing about why. Errors go to the console.
 - `annotate(Count(...))` drops the model's usual order, so such a query needs its own `order_by`.
-- Looks: plain CSS in `hub.css` with the desktop app's colours (`ui/theme.py`), in light and dark. Icons are in `templatetags/hub.py`, and forms are drawn by `fields.html`. Things open and close with `<details>`, because there are no scripts. Check changes in light, dark and at phone width.
+- Looks: the hub must look like the desktop app, which is the model: the same colours, sizes, columns, words and dates. Plain CSS in `hub.css`, in light and dark, repeats `ui/theme.py`, so change both together (`test_the_hub_has_the_same_colours_and_icons` compares colours and icons). The Reports page is the desktop's History, and the issues of a report are its Issues table. Icons are in `templatetags/hub.py`, and forms are drawn by `fields.html`. Things open and close with `<details>`, because there are no scripts. Check changes in light, dark and at phone width.
 - Accounts are disabled, never deleted. Upload tokens are stored as hashes, and are shown once.
 
 Still open:

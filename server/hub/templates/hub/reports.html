@@ -5,4 +5,5 @@ aria-label="Search reports" placeholder="Search by address, folder{% if user.is_
 <button class="primary">Search</button>{% if wanted %}<a class="button" href="{% url 'reports' %}">Show all</a>{% endif %}</form>
 <p class="muted">{% if total %}{{ total }} report{{ total|pluralize }}. Folders are arranged in the desktop app.
 {% elif wanted %}Nothing matches “{{ wanted }}”.{% else %}There are no reports yet.{% endif %}</p>
-{% if total %}<div class="tree card">{% include "hub/folder.html" with place=top %}</div>{% endif %}{% endblock %}
+{% if total %}<div class="list tree"><div class="line head"><span>Target</span><span>Started</span><span>Issues</span><span>Highest severity</span><span>Status</span></div>
+{% include "hub/folder.html" with place=top %}</div>{% endif %}{% endblock %}

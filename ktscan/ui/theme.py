@@ -1,4 +1,5 @@
-"""Colours, stylesheet and icons for the light and dark themes."""
+"""Colours, stylesheet and icons for the light and dark themes. The hub looks the same: a change here belongs in
+server/hub/static/hub/hub.css and server/hub/templatetags/hub.py too."""
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, Qt
@@ -6,9 +7,9 @@ from PySide6.QtGui import QColor, QIcon, QPainter, QPalette, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
 THEMES = {
-    "light": dict(window="#f4f6f5", panel="#ffffff", raised="#f0f3f2", line="#d9e0dd", text="#17211e", muted="#55645f",
+    "light": dict(window="#f4f6f5", panel="#ffffff", raised="#f0f3f2", line="#d9e0dd", edge="#7b8a85", text="#17211e", muted="#55645f",
                   accent="#0b6b5d", accent_hover="#095a4e", on_accent="#ffffff", selected="#dcece8", danger="#b3261e"),
-    "dark": dict(window="#111716", panel="#19211f", raised="#212b28", line="#2f3b38", text="#e6edeb", muted="#9aaba6",
+    "dark": dict(window="#111716", panel="#19211f", raised="#212b28", line="#2f3b38", edge="#6b7c77", text="#e6edeb", muted="#9aaba6",
                  accent="#4fc7b1", accent_hover="#6ad6c2", on_accent="#08201b", selected="#23403a", danger="#ff8a80"),
 }
 
@@ -18,6 +19,7 @@ ICONS = {
     "issues": '<path d="M12 4 3 19.5h18zM12 10v4.5M12 17v.3"/>',
     "history": '<path d="M4 12a8 8 0 1 0 2.6-5.9L4 8.500M4 4v4.500h4.500M12 8v4.500l3 1.800"/>',
     "settings": '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+    "folder": '<path d="M3.500 6h6l2 2.500h9V19h-17z"/>',
 }
 
 
@@ -72,8 +74,9 @@ def apply(app, name):
         QPushButton#nav:checked { background: %(selected)s; font-weight: 600; }
         QPushButton#nav:focus { border-color: %(accent)s; }
         QLineEdit, QPlainTextEdit, QComboBox, QSpinBox { background: %(window)s; color: %(text)s;
-                      border: 1px solid %(line)s; border-radius: 7px; padding: 7px 9px;
+                      border: 1px solid %(edge)s; border-radius: 7px; padding: 7px 9px;
                       selection-background-color: %(accent)s; selection-color: %(on_accent)s; }
+        QPlainTextEdit[readOnly="true"] { border-color: %(line)s; }
         QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QSpinBox:focus { border-color: %(accent)s; }
         QComboBox::drop-down { border: 0; width: 26px; }
         QComboBox::down-arrow { image: url("%(images)s/arrow.svg"); width: 14px; height: 14px; }

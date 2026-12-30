@@ -1,3 +1,2 @@
-{% load hub %}<li><span>{% badge report.severity %}</span><span><a class="url" href="{% url 'report' report.pk %}">{{ report.url }}</a>
-{% if report.unfinished %}<span class="error">· {{ report.get_status_display }}</span>{% endif %}</span>
-<span class="muted">{{ report.found }} issue{{ report.found|pluralize }} · {{ report.started|slice:":16" }}</span></li>
+<li class="line"><a class="url" href="{% url 'report' report.pk %}">{{ report.url }}</a><span>{{ report.started }}</span>
+<span>{{ report.found }}<span class="unit"> issue{{ report.found|pluralize }}</span></span><span>{{ report.severity }}</span><span>{{ report.get_status_display }}</span></li>
