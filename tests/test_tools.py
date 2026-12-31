@@ -277,6 +277,24 @@ def test_ffuf_lists_only_what_is_new(serve, fake, wordlist):
     assert [f.url for f in found] == [site + "login"]
 
 
+@pytest.mark.parametrize("slash", [True, False])  # most servers lead /admin to /admin/, and some do not
+def test_an_open_folder_found_by_ffuf_is_reported_as_one(serve, fake, wordlist, slash):
+    class Open(Site):
+        def do_GET(self):
+            if self.path != ("/admin/" if slash else "/admin"):
+                return super().do_GET()
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"<title>Index of /admin</title><a href=backup.zip>backup.zip</a>")
+    fake("ffuf", FFUF)
+    site = serve(Open)
+    ctx, found = context(site)
+    assert run("ffuf", ctx, wordlist=wordlist).startswith("Finished. 2 new address(es) listed.")
+    folder, login = found
+    assert (folder.kind, folder.url, folder.source) == ("listing", site + "admin" + "/" * slash, "ffuf")
+    assert "backup.zip" in folder.evidence and folder.severity == "Medium" and login.kind == "found-path"
+
+
 def test_the_folder_of_the_scan_is_the_one_that_is_searched(serve):
     site = serve(Site)
     assert tools.site_of(context(site + "admin")[0]).url == site + "admin/"  # it leads to /admin/
