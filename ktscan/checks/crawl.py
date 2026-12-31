@@ -22,6 +22,7 @@ FILES = re.compile(r"\.(?:7z|avi|bmp|css|csv|docx?|eot|exe|gif|gz|ico|iso|jpe?g|
 IN_SCRIPT = re.compile(r"""(["'`])((?:/(?!/)|(?=[\w./-]+\.(?:html?|php|jsp|aspx?|do|cfm)\b))[\w./%-]*(?:\?[\w./%=&;+-]*)?)\1""")
 MAX_FROM_SCRIPTS = 200
 TRIES = 5  # addresses to try for each page of the limit, because many turn out to be missing or no page
+MAX_PARSED = 5_000_000  # bytes of HTML that are kept parsed, which takes about 40 times as much memory
 SAME_LIMIT = 3  # in a row; calendars and filters can offer endless addresses that all show the same thing
 NEW_WORDS = 3  # a variation with fewer words of its own than this shows the same thing
 
@@ -35,6 +36,11 @@ def _origin(url):
 
 def _risky(text, pattern=RISKY):
     return bool(pattern.search(re.sub(r"(?<=[a-z])(?=[A-Z])", "-", unquote(text))))  # deleteUser reads as delete-User
+
+
+def parsed(page):
+    """The HTML of a page. The crawl keeps it on the page for the checks that come later, up to MAX_PARSED in all."""
+    return getattr(page, "parsed", None) or BeautifulSoup(page.text, "html.parser")
 
 
 def links(soup, url):
@@ -98,7 +104,7 @@ class _Crawl:
         self.pages, self.seen, self.queue = [], {ctx.home.url, ctx.target.url}, []
         self.known = {}  # group: words seen on its pages so far
         self.visits, self.same, self.said = Counter(), Counter(), set()
-        self.scripts, self.from_scripts, self.tried = set(), 0, 0
+        self.scripts, self.from_scripts, self.tried, self.parsed = set(), 0, 0, 0
 
     def add(self, urls, from_script=False):
         for url, risky in urls:
@@ -126,6 +132,9 @@ class _Crawl:
         """Add a page to the results and queue what it mentions."""
         self.seen.add(page.url)
         self.pages.append(page)
+        self.parsed += len(page.content)
+        if self.parsed <= MAX_PARSED:
+            page.parsed = soup
         said, known = words(soup), self.known.setdefault(_group(page.url), set())
         if self.visits[_group(page.url)] == 1:
             self.same[_group(page.url)] = 0

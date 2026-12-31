@@ -1,8 +1,7 @@
 import re
 
-from bs4 import BeautifulSoup
-
 from ..lookup import fingerprint_cpes
+from .crawl import parsed
 
 # Version comments that popular libraries keep at the top of their files, even when minified.
 LIBRARIES = {
@@ -44,7 +43,7 @@ def technologies(ctx):
 
 
 def _signature(page):
-    soup = BeautifulSoup(page.text, "html.parser")
+    soup = parsed(page)
     files = {tag.get("src") or tag.get("href") for tag in soup.find_all(["script", "link"])}
     generator = {tag.get("content") for tag in soup.find_all("meta", attrs={"name": "generator"})}
     return frozenset(files), frozenset(generator), page.headers.get("Server"), page.headers.get("X-Powered-By")

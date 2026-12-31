@@ -1,13 +1,12 @@
 """Problems in the HTML of a page: insecure logins, mixed content and unprotected outside scripts."""
 from urllib.parse import urlsplit
 
-from bs4 import BeautifulSoup
-
 from ..net import join
+from .crawl import parsed
 
 
 def page_content(page):
-    soup = BeautifulSoup(page.text, "html.parser")
+    soup = parsed(page)
     secure = page.url.startswith("https:")
 
     for form in soup.find_all("form"):

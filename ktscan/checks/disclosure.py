@@ -4,7 +4,7 @@ from itertools import product
 from urllib.parse import urljoin, urlsplit
 
 import requests
-from bs4 import BeautifulSoup, Comment
+from bs4 import Comment
 
 from ..net import join
 from . import crawl
@@ -46,8 +46,8 @@ def banners(page):
 def comments(page):
     if "html" not in page.headers.get("Content-Type", ""):
         return
-    soup = BeautifulSoup(page.text, "html.parser")
-    found = [c.strip() for c in soup.find_all(string=lambda s: isinstance(s, Comment)) if COMMENT_RE.search(c)]
+    every = crawl.parsed(page).find_all(string=lambda s: isinstance(s, Comment))
+    found = [c.strip() for c in every if COMMENT_RE.search(c)]
     if found:
         yield "html-comment", "\n---\n".join(text[:400] for text in found[:10]), ""
 
@@ -115,7 +115,7 @@ def directory_listing(ctx):
     """Look at the folders that hold the pages' own assets."""
     folders = {}  # path: address
     for page in ctx.pages:
-        for tag in BeautifulSoup(page.text, "html.parser").find_all(["script", "link", "img"]):
+        for tag in crawl.parsed(page).find_all(["script", "link", "img"]):
             url = join(page.url, tag.get("src") or tag.get("href") or "")
             path = urlsplit(url).path
             if ctx.client.in_scope(url) and path.count("/") > 1:
