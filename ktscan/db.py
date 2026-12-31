@@ -1,6 +1,7 @@
 """SQLite storage. Lives outside the repo so scan data is never committed."""
 import json
 import os
+import re
 import sqlite3
 import uuid
 from datetime import datetime
@@ -48,6 +49,11 @@ VERSION_KINDS = ("known-cves", "eol", "outdated")
 CONFIDENCE = ["Unconfirmed", "Likely", "Confirmed"]
 
 
+# What differs in every answer: when a cookie expires, the one-time code in a policy, and the made-up address that
+# error_pages asks for.
+CHANGING = re.compile(r"(?<=expires=)[^;\n]*|(?<='nonce-)[^'\s]*|(?<=/)(?:[0-9a-f]{16}\b|[0-9a-f]{8}(?=\.php))", re.I)
+
+
 def still_hidden(before, now):
     """Whether an issue that was left out of the reports stays out in the next scan. It does not if it got worse or its
     evidence changed, because the client's report would then miss something new."""
@@ -56,7 +62,8 @@ def still_hidden(before, now):
 
 
 def _example(evidence):
-    """The evidence without the pages it was seen on (see each_page), because these differ from scan to scan."""
+    """The evidence without what differs from scan to scan: CHANGING, and the pages it was seen on (see each_page)."""
+    evidence = CHANGING.sub("", evidence)
     if not evidence.startswith("Seen on "):
         return evidence
     text = evidence.partition("\n")[2]
