@@ -11,8 +11,8 @@ import pytest
 import requests
 
 import demo_site
-from ktscan.checks import CHECKS, Context
-from ktscan.checks.disclosure import MAX_FOLDERS, TRACE_RE, _folders, directory_listing
+from ktscan.checks import CHECKS, Context, crawl
+from ktscan.checks.disclosure import FILES, MAX_FOLDERS, TRACE_RE, _folders, directory_listing, exposed_files
 from ktscan.checks.technology import LIBRARIES
 from ktscan.db import Database
 from ktscan.issues import RULES, make
@@ -281,6 +281,26 @@ def test_files_exposed_in_the_folder_of_the_app(serve):
         found = {(f.kind, f.url) for f in run_checks(url + entered) if f.kind.startswith("exposed")}
         assert found == {("exposed-git", url + "one/.git/HEAD"), ("exposed-env", url + "one/two/.env")}
     assert not [f for f in run_checks(serve(Strict) + "one/two/") if f.kind.startswith("exposed")]
+
+
+def test_a_dropped_connection_does_not_end_the_search_for_exposed_files(serve):
+    class Drops(Weak):
+        dropped = {"/.git/HEAD"}
+
+        def do_GET(self):
+            if self.path not in self.dropped:
+                super().do_GET()
+    found, url = [], serve(Drops)
+
+    def search():
+        ctx = Context(Client(parse_target(url), rate=1000), found.append, lambda text: None)
+        exposed_files(ctx)
+        return ctx.skipped
+    assert search() == {crawl.NO_ANSWER: {"count": 1, "urls": [url + ".git/HEAD"]}}
+    assert [f.kind for f in found] == ["exposed-env"]
+    Drops.dropped = {path for path, *_ in FILES}
+    with pytest.raises(requests.RequestException):  # the site stopped answering, so do not try every folder
+        search()
 
 
 def test_folders_searched_have_a_limit():

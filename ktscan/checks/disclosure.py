@@ -86,8 +86,19 @@ def _folders(ctx):
 
 
 def exposed_files(ctx):
+    silent = 0  # requests in a row without an answer
     for folder, (path, kind, pattern) in product(_folders(ctx), FILES):
-        response = ctx.client.get(ctx.target.origin + folder + path)
+        url = ctx.target.origin + folder + path
+        try:
+            response = ctx.client.get(url)
+        except requests.RequestException:
+            silent += 1
+            if silent == len(FILES):  # the site has stopped answering
+                raise
+            ctx.log(f"Could not read {ctx.client.session.redact(url)}")
+            ctx.skip(crawl.NO_ANSWER, url)
+            continue
+        silent = 0
         if response.status_code != 200 or not pattern.search(response.content[:200_000]):
             continue
         if kind == "exposed-env":
