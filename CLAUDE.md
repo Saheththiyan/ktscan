@@ -84,7 +84,7 @@ Models: `Report` (one scan, with its owner and folder path), `Issue` (one findin
 - Accounts are disabled, never deleted. Upload tokens are stored as hashes, and are shown once.
 
 Still open:
-- Phase 5: Docker Compose behind Caddy, backups, VPN, a setting for the desktop app to trust an internal certificate (it trusts only public ones now), the upload limit in Caddy, a limit on password guessing, HSTS, and the static files. The database is not encrypted.
+- Phase 5: Docker Compose behind Caddy, backups, VPN, a setting for the desktop app to trust an internal certificate (it trusts only public ones now), the upload limit in Caddy, `FORWARDED_ALLOW_IPS` for Gunicorn (it trusts only a Caddy at 127.0.0.1, so from another container every login gives 403; set it to Caddy's address or the network that only the two share, both tried with Gunicorn 27, and publish only Caddy's port), a limit on password guessing, HSTS, and the static files. The database is not encrypted.
 
 ## Adding a check
 
