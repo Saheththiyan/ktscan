@@ -1,5 +1,6 @@
 import gzip
 import http.server
+import re
 import ssl
 import subprocess
 import threading
@@ -11,7 +12,8 @@ import requests
 
 import demo_site
 from ktscan.checks import CHECKS, Context
-from ktscan.checks.disclosure import MAX_FOLDERS, _folders, directory_listing
+from ktscan.checks.disclosure import MAX_FOLDERS, TRACE_RE, _folders, directory_listing
+from ktscan.checks.technology import LIBRARIES
 from ktscan.db import Database
 from ktscan.issues import RULES, make
 from ktscan.net import MAX_BODY, Client, OutOfScope, Session, Stopped, parse_target, parse_targets
@@ -212,6 +214,27 @@ def test_a_wrong_text_encoding_does_not_stop_the_scan(serve, charset):
     assert "csp-missing" in {f.kind for f in run_checks(serve(answering(page, f"text/html; charset={charset}")))}
     if charset != "punycode":  # it can read some pages, wrongly
         assert "Café" in Client(parse_target(serve(answering(page, f"text/html; charset={charset}")))).get("/").text
+
+
+def test_long_blank_stretches_do_not_slow_the_checks(serve):
+    # Each blank line used to double the time: 28 took many seconds, and 40 took hours.
+    for body in (b"\n" * 28, b"moment.js" + b"\n" * 28, b"\n" * 40_000, b" " * 40_000):
+        started = time.monotonic()
+        run_checks(serve(answering(body + b"<html>Hello")))
+        run_checks(serve(answering(b"A=1" + body + b"Hello", "text/plain")))
+        assert time.monotonic() - started < 10, body[:10]
+
+
+def test_blank_lines_and_comments_do_not_hide_a_finding(serve):
+    for text in ("\n\n # a\n\n\t#b\r\nexport DB_X=1\n\n  TOKEN = 2", "DB_X=1\r\nTOKEN=2"):
+        env = next(f for f in run_checks(serve(answering(text.encode(), "text/plain"))) if f.kind == "exposed-env")
+        assert env.evidence == "Variables found: DB_X, TOKEN"
+    site = serve(answering(b"\n\n  Disallow: /a\nDisallow:/b\n", "text/plain"))
+    robots = next(f for f in run_checks(site) if f.kind == "robots")
+    assert robots.evidence == "/a\n/b"
+    assert re.search(LIBRARIES["Moment.js"], "//! moment.js\n//! version : 2.29.4")[1] == "2.29.4"
+    for trace in ("Error\n    at find (/srv/app/shop.js:42:7)", "at Object.<anonymous> (x.js:1:2)"):
+        assert TRACE_RE.search(trace)
 
 
 def test_session_is_sent_hidden_and_validated(serve):
