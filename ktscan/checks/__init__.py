@@ -2,7 +2,6 @@
 from functools import cached_property
 
 import requests
-from bs4 import BeautifulSoup
 
 from ..issues import make
 from ..lookup import Lookup
@@ -66,7 +65,7 @@ class Context:
         """(url, text) of the scripts the pages load from the target host."""
         every = {}
         for page in self.pages:
-            soup = BeautifulSoup(page.text, "html.parser")
+            soup = crawl.parsed(page)
             links = [tag["src"] for tag in soup.find_all("script", src=True)]
             links += [tag["href"] for tag in soup.find_all("link", href=True, rel="modulepreload")]
             every |= dict.fromkeys(filter(None, (join(page.url, link) for link in links)))

@@ -62,8 +62,8 @@ def test_low_risk_keeps_a_small_score_and_unknown_cwe_is_dropped():
 
 
 def test_unfinished_attacks_are_noted_with_their_reason():
-    def note(**states):
-        plugins = [{"Plugin": [name, "1", "release", state, "5", "2", "0"]} for name, state in states.items()]
+    def note(sent="2", **states):
+        plugins = [{"Plugin": [name, "40018", "release", state, "5", sent, "0"]} for name, state in states.items()]
         ctx = Context(Client(parse_target("http://a.example/"), Session.parse("")), None, lambda text: None)
         api = SimpleNamespace(call=lambda path, **values: {"scanProgress": ["http://a.example", {"HostProcess": plugins}]})
         zap._note_unfinished(ctx, api, "0")
@@ -73,6 +73,8 @@ def test_unfinished_attacks_are_noted_with_their_reason():
         "Test attacks for Log4Shell. They need a callback service, which KTScan does not use."]
     assert note(SQL="Skipped, exceeded max rule time.", XXE="62%") == [
         "Test attacks that were skipped or cut short: SQL (exceeded max rule time), XXE (62%)."]
+    nothing, = note("0", SQL="Complete")
+    assert nothing.startswith("Most test attacks, because the deep scan found no form") and "/search?q=a" in nothing
 
 
 def test_addresses_that_are_left_alone():

@@ -28,10 +28,11 @@ from bs4 import BeautifulSoup
 
 from . import db, zap
 from .checks.crawl import _risky, words
+from .checks.disclosure import LISTING_RE
 from .checks.technology import versions
 from .issues import Finding
 from .lookup import clean_version, full_cpe
-from .net import USER_AGENT, OutOfScope, Stopped, parse_target
+from .net import USER_AGENT, OutOfScope, Stopped, join, parse_target
 from .scoring import score_vector
 
 SPEEDS = {"gentle": 50, "normal": 250, "fast": 1000}  # ports a second when none of them answers
@@ -738,7 +739,9 @@ def _check_found(ctx, found, login, progress):
                 if (folder, end) not in fakes:
                     fake = secrets.token_hex(8)
                     fakes[folder, end] = fake, ctx.client.get(f"{folder}{fake}{end}", login=login, redirects=0)
-                page = ctx.client.get(url, login=login, redirects=0)
+                page = opened = ctx.client.get(url, login=login, redirects=0)
+                if page.is_redirect and join(url, page.headers["Location"]) == url + "/":  # a folder
+                    opened = ctx.client.get(url + "/", login=login, redirects=0)
             except (requests.RequestException, OutOfScope):
                 ctx.gap(f"No answer when checking {url}")
                 continue
@@ -747,6 +750,9 @@ def _check_found(ctx, found, login, progress):
                 same += 1
                 continue
             listed += 1
+            if opened.status_code == 200 and LISTING_RE.search(opened.text):
+                ctx.report("listing", opened.url, opened.text[:600])
+                continue
             where = page.headers.get("Location", "").partition("?")[0] if page.is_redirect else ""
             ctx.report("found-path", url, f"GET {url} answered {page.status_code} with {len(page.content)} bytes"
                        + (f" and a redirect to {where}" if where else "")

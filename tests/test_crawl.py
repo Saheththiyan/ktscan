@@ -2,10 +2,11 @@ import http.server
 import json
 
 import pytest
+from bs4 import BeautifulSoup
 
-from ktscan.checks import CHECKS, Context, each_page
+from ktscan.checks import CHECKS, Context, crawl, each_page
 from ktscan.checks.content import page_content
-from ktscan.checks.crawl import LIMIT, NEEDS_LOGIN, REPEATS, RISK, in_description
+from ktscan.checks.crawl import LIMIT, NEEDS_LOGIN, REPEATS, RISK, TRIES, in_description
 from ktscan.net import Client, Session, parse_target
 from test_core import serve  # noqa: F401
 
@@ -89,6 +90,41 @@ def test_page_limit(serve):
     assert ctx.pages and ctx.skipped[LIMIT]["count"] > 3
     Site.seen.clear()
     assert len(context(url, 1).pages) == 1 and Site.seen == ["/"]
+
+
+def test_addresses_that_are_no_pages_are_limited_too(serve):
+    seen, log = [], []
+
+    class Broken(Members):
+        def do_GET(self):
+            seen.append(self.path)
+            self.send_response(404 if self.path.startswith("/gone") else 200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write("".join(f"<a href='/gone/{'x' * n}'>x</a>" for n in range(1, 301)).encode())
+    ctx = context(serve(Broken), 2, log=log)
+    assert len(ctx.pages) == 1 and len(seen) == 2 + 2 * TRIES  # and the start page and the sitemap
+    assert ctx.skipped[LIMIT]["count"] == 300 - 2 * TRIES
+    assert "Stopped after 10 addresses, because most were not pages. You can raise the limit in Settings." in log
+
+
+@pytest.mark.parametrize("keep", [True, False])
+def test_each_page_is_parsed_once_if_there_is_room(serve, monkeypatch, keep):
+    parsed, found = [], []
+
+    def parse(text, kind):
+        parsed.append(text)
+        return BeautifulSoup(text, kind)
+    monkeypatch.setattr(crawl, "BeautifulSoup", parse)
+    if not keep:
+        monkeypatch.setattr(crawl, "MAX_PARSED", 0)
+    ctx = context(serve(Site), 50, found)
+    assert ctx.pages
+    crawled = len(parsed)
+    for _, check in CHECKS:
+        check(ctx)
+    assert (len(parsed) == crawled) == keep
+    assert {"login-http", "csp-missing"} <= {f.kind for f in found}  # the same either way
 
 
 def test_repeats_become_one_issue(serve):

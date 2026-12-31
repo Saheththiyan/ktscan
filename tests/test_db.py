@@ -2,7 +2,7 @@ import sqlite3
 
 import pytest
 
-from ktscan.db import Database
+from ktscan.db import Database, still_hidden
 
 
 def test_old_database_is_upgraded(tmp_path):
@@ -46,3 +46,24 @@ def test_folders():
     assert db.scan(scan)["folder_id"] == year
     db.delete_folder(year)
     assert db.scan(scan)["folder_id"] is None and db.folder_path(scan) == []
+
+
+@pytest.mark.parametrize("before, now, same", [
+    ("Set-Cookie: a=[value hidden]; Expires=Thu, 01 Jan 2026 10:00:00 GMT; Path=/",
+     "Set-Cookie: a=[value hidden]; Expires=Fri, 02 Jan 2026 11:22:33 GMT; Path=/", True),
+    ("Set-Cookie: a=[value hidden]; expires=Thu, 01 Jan 2026 10:00:00 GMT\nSet by https://a.example/",
+     "Set-Cookie: a=[value hidden]; expires=Fri, 02 Jan 2026 11:22:33 GMT\nSet by https://a.example/", True),
+    ("Set-Cookie: a=[value hidden]; expires=Thu, 01 Jan 2026 10:00:00 GMT; Path=/",
+     "Set-Cookie: a=[value hidden]; expires=Thu, 01 Jan 2026 10:00:00 GMT; Path=/; Domain=example.com", False),
+    ("Set-Cookie: a=[value hidden]; expires=Thu, 01 Jan 2026 10:00:00 GMT", "Set-Cookie: a=[value hidden];", False),
+    ("script-src 'nonce-aB3+/x==' 'unsafe-eval'", "script-src 'nonce-Zz9_-y' 'unsafe-eval'", True),
+    ("script-src 'nonce-aB3+/x==' 'unsafe-eval'", "script-src 'nonce-Zz9_-y' 'unsafe-eval' data:", False),
+    ("Requested https://a.example/29edc282.php?id%5B%5D=%27 (status 500)\n\nat /29edc282.php",
+     "Requested https://a.example/b93e5b2c.php?id%5B%5D=%27 (status 500)\n\nat /b93e5b2c.php", True),
+    ("Requested https://a.example/29edc28229edc282 (status 500)\n\nFile x",
+     "Requested https://a.example/b93e5b2cb93e5b2c (status 500)\n\nFile y", False),
+    ("ref: refs/heads/main", "ref: refs/heads/dev", False),
+])
+def test_an_issue_stays_left_out_until_its_evidence_really_changes(before, now, same):
+    assert still_hidden({"hidden": 1, "score": 2, "evidence": before}, {"score": 2, "evidence": now}) == same
+    assert not still_hidden({"hidden": 1, "score": 2, "evidence": before}, {"score": 5, "evidence": now})
