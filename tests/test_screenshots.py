@@ -11,7 +11,7 @@ from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication
 
 from ktscan import devtools, screenshots
-from ktscan.checks import CHECKS, Context
+from ktscan.checks import CHECKS, Context, crawl
 from ktscan.issues import make
 from ktscan.net import Client, OutOfScope, Session, Stopped, parse_target
 from test_core import STRIPE, Portal, Weak, serve  # noqa: F401
@@ -218,6 +218,7 @@ def test_browser_loads_outside_content_but_cannot_go_around_the_app(serve, certi
                 </script><script>
                 for (const go of [
                     () => fetch('/post', {{method: 'POST'}}), () => fetch('/logout'),
+                    () => fetch('/userLogout'), () => fetch('/api/deleteUser?id=1'),
                     () => fetch('/poll?1').catch(() => fetch('/poll?2')),
                     () => navigator.sendBeacon('{cdn}beacon', 'x'), () => new WebSocket('ws' + '{out}'.slice(4)),
                     () => new WebSocket('ws://' + location.host + '/socket'), () => window.open('{out}/w'),
@@ -251,6 +252,14 @@ def test_stop_and_missing_browser(serve, monkeypatch):
     monkeypatch.setattr(screenshots, "BROWSERS", ())
     with pytest.raises(screenshots.ScreenshotError, match="Install KTScan again"):
         screenshots.take(ctx, [finding], None)
+
+
+def test_a_page_cannot_make_the_browser_change_data():
+    """The browser must refuse what the crawler refuses."""
+    for path in ("logout", "userLogout", "api/deleteUser?id=1", "account/removeItem", "resetCart", "%64eleteUser"):
+        assert crawl._risky(path) and screenshots._risky(f"https://a.example/{path}"), path
+    for path in ("reset.css", "js/resetStyles.js?v=2", "api/items", "catalogout"):  # or pictures lose their styles
+        assert not screenshots._risky(f"https://a.example/{path}"), path
 
 
 def test_public_site_cannot_show_the_testers_network():
