@@ -1,17 +1,20 @@
+import gzip
 import http.server
 import ssl
 import subprocess
 import threading
+import time
 from types import SimpleNamespace
 
 import pytest
+import requests
 
 import demo_site
 from ktscan.checks import CHECKS, Context
 from ktscan.checks.disclosure import MAX_FOLDERS, _folders, directory_listing
 from ktscan.db import Database
 from ktscan.issues import RULES, make
-from ktscan.net import Client, OutOfScope, Session, parse_target, parse_targets
+from ktscan.net import MAX_BODY, Client, OutOfScope, Session, Stopped, parse_target, parse_targets
 from ktscan.scoring import score_vector
 
 
@@ -125,6 +128,21 @@ def run_checks(url, session=Session()):
     return found
 
 
+def answering(body, kind="text/html", **headers):
+    """A site that gives this answer at every address."""
+    class Same(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            for name, value in {"Content-Type": kind, **headers}.items():
+                self.send_header(name.replace("_", "-"), value)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+    return Same
+
+
 @pytest.mark.parametrize("text, url", [
     ("example.com", "https://example.com/"),
     ("HTTP://Example.com:8080/a?b=1#c", "http://example.com:8080/a?b=1"),
@@ -149,6 +167,43 @@ def test_scope_is_locked_to_host(serve):
         with pytest.raises(OutOfScope):
             client.get(url)
     assert client.get("/away").status_code == 302  # reported, not followed
+
+
+def test_a_page_that_never_ends_is_cut_off(serve):
+    class Live(http.server.BaseHTTPRequestHandler):
+        """Sends a little now and then, like a page with live updates."""
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            for _ in range(40):  # not for ever, so that this test fails instead of hanging
+                self.wfile.write(b": ping\n")
+                time.sleep(0.2)
+
+        def log_message(self, *args):
+            pass
+    client = Client(parse_target(serve(Live)), rate=1000)
+    started = time.monotonic()
+    assert client.get("/", wait=1).content.startswith(b": ping\n: ping")  # what came is kept
+    assert time.monotonic() - started < 6
+    threading.Timer(0.5, client.stop.set).start()
+    started = time.monotonic()
+    with pytest.raises(Stopped):
+        client.get("/")
+    assert time.monotonic() - started < 5
+
+
+def test_bodies_are_read_whole_up_to_the_limit(serve):
+    def get(body, **headers):
+        return Client(parse_target(serve(answering(body, **headers))), rate=1000).get("/")
+    text = b"hello " * 50_000
+    assert get(text).content == get(gzip.compress(text), Content_Encoding="gzip").content == text
+    chunks = b"3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n"
+    assert get(chunks, Transfer_Encoding="chunked").content == b"abcde"
+    assert len(get(bytes(MAX_BODY + 100_000)).content) == MAX_BODY
+    assert get(b"").content == b""
+    for body, headers in ((b"not gzip", {"Content_Encoding": "gzip"}), (b"short", {"Content_Length": "99"})):
+        with pytest.raises(requests.RequestException):  # the only errors that the checks expect
+            get(body, **headers)
 
 
 def test_session_is_sent_hidden_and_validated(serve):
