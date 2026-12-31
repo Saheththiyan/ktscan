@@ -211,6 +211,10 @@ class Client:
                 raise requests.RequestException(error) from None
         response._content = bytes(body[:MAX_BODY])
         response._content_consumed = True
+        try:
+            response.content.decode(response.encoding or "utf-8", "replace")
+        except (LookupError, ValueError):  # the site named an encoding that does not work, such as "undefined"
+            response.encoding = "utf-8"
 
     def get(self, url, **kwargs):
         return self.request("GET", url, **kwargs)

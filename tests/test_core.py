@@ -206,6 +206,14 @@ def test_bodies_are_read_whole_up_to_the_limit(serve):
             get(body, **headers)
 
 
+@pytest.mark.parametrize("charset", ["undefined", "idna", "punycode", "no-such-thing"])
+def test_a_wrong_text_encoding_does_not_stop_the_scan(serve, charset):
+    page = "<p>Café \N{BREAD}-!</p>".encode()
+    assert "csp-missing" in {f.kind for f in run_checks(serve(answering(page, f"text/html; charset={charset}")))}
+    if charset != "punycode":  # it can read some pages, wrongly
+        assert "Café" in Client(parse_target(serve(answering(page, f"text/html; charset={charset}")))).get("/").text
+
+
 def test_session_is_sent_hidden_and_validated(serve):
     session = Session.parse("Cookie: sid=supersecretvalue", "Authorization: Bearer abcdef123")
     Weak.seen.clear()
