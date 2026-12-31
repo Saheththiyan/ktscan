@@ -11,7 +11,7 @@ LIBRARIES = {
     "Bootstrap": r"Bootstrap(?:\.js|:[\w.-]+\.js)? v(\d+\.\d+\.\d+)",
     "AngularJS": r"AngularJS v(\d+\.\d+\.\d+)",
     "Vue.js": r"Vue\.js v(\d+\.\d+\.\d+)",
-    "Moment.js": r"moment\.js\s*(?:\n|\s|//|!)*version\s*:\s*(\d+\.\d+\.\d+)",
+    "Moment.js": r"moment\.js[\s/!]*version\s*:\s*(\d+\.\d+\.\d+)",
     "Lodash": r"lodash (?:\(Custom Build\) )?(?:lodash\.com/license \| )?v?(\d+\.\d+\.\d+)",
 }
 

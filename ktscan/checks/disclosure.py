@@ -11,8 +11,10 @@ from . import crawl
 
 BANNERS = ("Server", "X-Powered-By", "X-AspNet-Version", "X-AspNetMvc-Version", "X-Generator", "X-Drupal-Cache",
            "X-Runtime", "Via")
+# In all patterns here, two parts next to each other must not match the same blank space: a page with much of it would
+# take hours.
 TRACE_RE = re.compile(
-    r"Traceback \(most recent call last\)|\bat [\w$.<>]+\([\w$]+\.java:\d+\)|\n?\s*at .{1,200}\.js:\d+:\d+"
+    r"Traceback \(most recent call last\)|\bat [\w$.<>]+\([\w$]+\.java:\d+\)|at .{1,200}\.js:\d+:\d+"
     r"|<b>(?:Fatal error|Warning|Parse error)</b>:.{1,300} on line|\bSystem\.\w+Exception\b|DEBUG = True"
     r"|Whitelabel Error Page|SQLSTATE\[|You have an error in your SQL syntax|ORA-\d{5}|/(?:var/www|usr/src/app|home/\w+)/",
     re.I)
@@ -25,7 +27,7 @@ LISTING_RE = re.compile(r"<title>\s*(?:Index of /|Directory listing for /|listin
 # every address with "200 OK" from being reported.
 FILES = [
     ("/.git/HEAD", "exposed-git", re.compile(rb"\A(?:ref: refs/|[0-9a-f]{40}\s*\Z)")),
-    ("/.env", "exposed-env", re.compile(rb"\A(?:\s*#[^\n]*\n|\s*\n)*(?:export )?[A-Z][A-Z0-9_]*\s*=", re.I)),
+    ("/.env", "exposed-env", re.compile(rb"\A\s*(?:#[^\n]*\n\s*)*(?:export )?[A-Z][A-Z0-9_]*\s*=", re.I)),
     ("/server-status", "exposed-status", re.compile(rb"Apache Server Status for")),
     ("/phpinfo.php", "exposed-status", re.compile(rb"<title>[^<]*phpinfo\(\)")),
     ("/actuator/env", "exposed-status", re.compile(rb'\A\s*\{.*"propertySources"', re.S)),
@@ -66,7 +68,7 @@ def robots(ctx):
     # Both have been read by now, and most sites have them, so the tools that guess need not list them.
     ctx.known |= {ctx.target.origin + "/robots.txt", ctx.target.origin + "/sitemap.xml"}
     if response.status_code == 200 and "html" not in response.headers.get("Content-Type", ""):
-        paths = re.findall(r"^\s*Disallow:\s*(/\S+)", response.text, re.I | re.M)
+        paths = re.findall(r"^[ \t]*Disallow:\s*(/\S+)", response.text, re.I | re.M)
         if paths:
             ctx.report("robots", response.url, "\n".join(dict.fromkeys(paths[:40])))
 
@@ -89,7 +91,7 @@ def exposed_files(ctx):
         if response.status_code != 200 or not pattern.search(response.content[:200_000]):
             continue
         if kind == "exposed-env":
-            names = re.findall(r"^\s*(?:export )?([A-Za-z][A-Za-z0-9_]*)\s*=", response.text, re.M)
+            names = re.findall(r"^[ \t]*(?:export )?([A-Za-z][A-Za-z0-9_]*)[ \t]*=", response.text, re.M)
             evidence = "Variables found: " + ", ".join(names[:40])
         elif kind == "exposed-git":
             evidence = response.text[:200]

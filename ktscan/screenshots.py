@@ -27,7 +27,7 @@ from PySide6.QtCore import QBuffer, QRect
 from PySide6.QtGui import QColor, QImage, QPainter, QPen
 
 from . import devtools
-from .checks.crawl import FILES, RISKY
+from .checks import crawl
 from .checks.disclosure import COMMENT_RE
 from .checks.headers import hide_cookie, weak_cookies
 from .checks.leaked_keys import find_keys
@@ -460,4 +460,4 @@ def _is_private(host):
 def _risky(url):
     """A page's own script must not log out or delete something either."""
     path, _, query = unquote(url).partition("?")
-    return bool(RISKY.search(f"{path}?{query}")) and not FILES.search(path)
+    return crawl._risky(f"{path}?{query}") and not crawl.FILES.search(path)

@@ -197,16 +197,24 @@ class Client:
                 kwargs.pop("data", None)
 
     def _read_body(self, response, limit):
-        body, deadline = b"", time.monotonic() + limit
+        body, deadline = bytearray(), time.monotonic() + limit
         with response:
-            for chunk in response.iter_content(65536):
-                body += chunk
-                if self.stop.is_set():
-                    raise Stopped
-                if len(body) >= MAX_BODY or time.monotonic() > deadline:
-                    break
-        response._content = body[:MAX_BODY]
+            try:
+                # Takes what has arrived. iter_content waits for a full block, so a page with live updates never ends.
+                while chunk := response.raw.read1(65536, decode_content=True):
+                    body += chunk
+                    if self.stop.is_set():
+                        raise Stopped
+                    if len(body) >= MAX_BODY or time.monotonic() > deadline:
+                        break
+            except urllib3.exceptions.HTTPError as error:
+                raise requests.RequestException(error) from None
+        response._content = bytes(body[:MAX_BODY])
         response._content_consumed = True
+        try:
+            response.content.decode(response.encoding or "utf-8", "replace")
+        except (LookupError, ValueError):  # the site named an encoding that does not work, such as "undefined"
+            response.encoding = "utf-8"
 
     def get(self, url, **kwargs):
         return self.request("GET", url, **kwargs)

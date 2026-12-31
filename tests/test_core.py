@@ -1,17 +1,22 @@
+import gzip
 import http.server
+import re
 import ssl
 import subprocess
 import threading
+import time
 from types import SimpleNamespace
 
 import pytest
+import requests
 
 import demo_site
 from ktscan.checks import CHECKS, Context
-from ktscan.checks.disclosure import MAX_FOLDERS, _folders, directory_listing
+from ktscan.checks.disclosure import MAX_FOLDERS, TRACE_RE, _folders, directory_listing
+from ktscan.checks.technology import LIBRARIES
 from ktscan.db import Database
 from ktscan.issues import RULES, make
-from ktscan.net import Client, OutOfScope, Session, parse_target, parse_targets
+from ktscan.net import MAX_BODY, Client, OutOfScope, Session, Stopped, parse_target, parse_targets
 from ktscan.scoring import score_vector
 
 
@@ -125,6 +130,21 @@ def run_checks(url, session=Session()):
     return found
 
 
+def answering(body, kind="text/html", **headers):
+    """A site that gives this answer at every address."""
+    class Same(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            for name, value in {"Content-Type": kind, **headers}.items():
+                self.send_header(name.replace("_", "-"), value)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+    return Same
+
+
 @pytest.mark.parametrize("text, url", [
     ("example.com", "https://example.com/"),
     ("HTTP://Example.com:8080/a?b=1#c", "http://example.com:8080/a?b=1"),
@@ -149,6 +169,72 @@ def test_scope_is_locked_to_host(serve):
         with pytest.raises(OutOfScope):
             client.get(url)
     assert client.get("/away").status_code == 302  # reported, not followed
+
+
+def test_a_page_that_never_ends_is_cut_off(serve):
+    class Live(http.server.BaseHTTPRequestHandler):
+        """Sends a little now and then, like a page with live updates."""
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            for _ in range(40):  # not for ever, so that this test fails instead of hanging
+                self.wfile.write(b": ping\n")
+                time.sleep(0.2)
+
+        def log_message(self, *args):
+            pass
+    client = Client(parse_target(serve(Live)), rate=1000)
+    started = time.monotonic()
+    assert client.get("/", wait=1).content.startswith(b": ping\n: ping")  # what came is kept
+    assert time.monotonic() - started < 6
+    threading.Timer(0.5, client.stop.set).start()
+    started = time.monotonic()
+    with pytest.raises(Stopped):
+        client.get("/")
+    assert time.monotonic() - started < 5
+
+
+def test_bodies_are_read_whole_up_to_the_limit(serve):
+    def get(body, **headers):
+        return Client(parse_target(serve(answering(body, **headers))), rate=1000).get("/")
+    text = b"hello " * 50_000
+    assert get(text).content == get(gzip.compress(text), Content_Encoding="gzip").content == text
+    chunks = b"3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n"
+    assert get(chunks, Transfer_Encoding="chunked").content == b"abcde"
+    assert len(get(bytes(MAX_BODY + 100_000)).content) == MAX_BODY
+    assert get(b"").content == b""
+    for body, headers in ((b"not gzip", {"Content_Encoding": "gzip"}), (b"short", {"Content_Length": "99"})):
+        with pytest.raises(requests.RequestException):  # the only errors that the checks expect
+            get(body, **headers)
+
+
+@pytest.mark.parametrize("charset", ["undefined", "idna", "punycode", "no-such-thing"])
+def test_a_wrong_text_encoding_does_not_stop_the_scan(serve, charset):
+    page = "<p>Café \N{BREAD}-!</p>".encode()
+    assert "csp-missing" in {f.kind for f in run_checks(serve(answering(page, f"text/html; charset={charset}")))}
+    if charset != "punycode":  # it can read some pages, wrongly
+        assert "Café" in Client(parse_target(serve(answering(page, f"text/html; charset={charset}")))).get("/").text
+
+
+def test_long_blank_stretches_do_not_slow_the_checks(serve):
+    # Each blank line used to double the time: 28 took many seconds, and 40 took hours.
+    for body in (b"\n" * 28, b"moment.js" + b"\n" * 28, b"\n" * 40_000, b" " * 40_000):
+        started = time.monotonic()
+        run_checks(serve(answering(body + b"<html>Hello")))
+        run_checks(serve(answering(b"A=1" + body + b"Hello", "text/plain")))
+        assert time.monotonic() - started < 10, body[:10]
+
+
+def test_blank_lines_and_comments_do_not_hide_a_finding(serve):
+    for text in ("\n\n # a\n\n\t#b\r\nexport DB_X=1\n\n  TOKEN = 2", "DB_X=1\r\nTOKEN=2"):
+        env = next(f for f in run_checks(serve(answering(text.encode(), "text/plain"))) if f.kind == "exposed-env")
+        assert env.evidence == "Variables found: DB_X, TOKEN"
+    site = serve(answering(b"\n\n  Disallow: /a\nDisallow:/b\n", "text/plain"))
+    robots = next(f for f in run_checks(site) if f.kind == "robots")
+    assert robots.evidence == "/a\n/b"
+    assert re.search(LIBRARIES["Moment.js"], "//! moment.js\n//! version : 2.29.4")[1] == "2.29.4"
+    for trace in ("Error\n    at find (/srv/app/shop.js:42:7)", "at Object.<anonymous> (x.js:1:2)"):
+        assert TRACE_RE.search(trace)
 
 
 def test_session_is_sent_hidden_and_validated(serve):
