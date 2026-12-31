@@ -169,17 +169,19 @@ def scan(ctx, rate, on_progress):
             started = time.monotonic()
             attack = zap.call("ascan/action/scan", contextId=context, recurse="true")["scan"]
             _wait(ctx, zap, "ascan", attack, lambda done: on_progress("Sending test attacks", done))
-            _note_unfinished(ctx, zap, attack)
+            idle = _note_unfinished(ctx, zap, attack)
             minutes = (time.monotonic() - started) / 60
         finally:
             _report(ctx, zap)
         if minutes >= MAX_MINUTES:
             return f"Stopped at its limit of {MAX_MINUTES} minutes, so some tests were not run."
-        return f"Finished after {max(1, round(minutes))} minute(s)."
+        return f"Finished after {max(1, round(minutes))} minute(s)" + (
+            ", but it found almost nothing to attack." if idle else ".")
 
 
 def _note_unfinished(ctx, zap, attack):
-    """Put the rules that ZAP skipped or cut short in the report, with the reason that ZAP gives."""
+    """Put the rules that ZAP skipped or cut short in the report, with the reason that ZAP gives. Returns whether it
+    found nothing to attack, which ZAP itself calls complete: its rule for SQL injection then sent no request."""
     hosts = zap.call("ascan/view/scanProgress", scanId=attack)["scanProgress"]
     plugins = [plugin["Plugin"] for host in hosts if isinstance(host, dict) for plugin in host["HostProcess"]]
     states = {name: state for name, _, _, state, *_ in plugins if state != "Complete"}
@@ -188,6 +190,11 @@ def _note_unfinished(ctx, zap, attack):
     if others := [f"{name} ({state.removeprefix('Skipped, ').rstrip('.')})" for name, state in states.items()
                   if name not in uncalled]:
         ctx.gap(f"Test attacks that were skipped or cut short: {', '.join(others)}.")
+    idle = any((number, state, sent) == ("40018", "Complete", "0") for _, number, _, state, _, sent, *_ in plugins)
+    if idle:
+        ctx.gap("Most test attacks, because the deep scan found no form and no address with a parameter to test. If "
+                "the site builds its pages with scripts, scan an address that has a parameter, such as /search?q=a.")
+    return idle
 
 
 def _report(ctx, zap):
