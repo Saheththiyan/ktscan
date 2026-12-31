@@ -21,6 +21,7 @@ FILES = re.compile(r"\.(?:7z|avi|bmp|css|csv|docx?|eot|exe|gif|gz|ico|iso|jpe?g|
 # A quoted address on this site: "/account/view" or "index.jsp?content=news".
 IN_SCRIPT = re.compile(r"""(["'`])((?:/(?!/)|(?=[\w./-]+\.(?:html?|php|jsp|aspx?|do|cfm)\b))[\w./%-]*(?:\?[\w./%=&;+-]*)?)\1""")
 MAX_FROM_SCRIPTS = 200
+TRIES = 5  # addresses to try for each page of the limit, because many turn out to be missing or no page
 SAME_LIMIT = 3  # in a row; calendars and filters can offer endless addresses that all show the same thing
 NEW_WORDS = 3  # a variation with fewer words of its own than this shows the same thing
 
@@ -97,7 +98,7 @@ class _Crawl:
         self.pages, self.seen, self.queue = [], {ctx.home.url, ctx.target.url}, []
         self.known = {}  # group: words seen on its pages so far
         self.visits, self.same, self.said = Counter(), Counter(), set()
-        self.scripts, self.from_scripts = set(), 0
+        self.scripts, self.from_scripts, self.tried = set(), 0, 0
 
     def add(self, urls, from_script=False):
         for url, risky in urls:
@@ -175,11 +176,12 @@ class _Crawl:
         if self.limit > 1:
             self.add(_sitemap(ctx))
             self.add(in_description(ctx, home), True)
-        while self.queue and len(self.pages) < self.limit:
+        while self.queue and len(self.pages) < self.limit and self.tried < TRIES * self.limit:
             url, from_script, group = self.next()
             if self.same[group] >= SAME_LIMIT:
                 ctx.skip(REPEATS, url)
                 continue
+            self.tried += 1
             self.same[group] += 1  # keep() starts again from 0 if this shows something new
             try:
                 page = ctx.client.get(url)
@@ -219,7 +221,11 @@ def crawl(ctx, limit):
     if risky := ctx.skipped.get(RISK):
         ctx.log(f"Skipped {risky['count']} links that could log out or change data.")
     if found.queue:
-        ctx.log(f"Stopped at the limit of {limit} pages. You can raise it in Settings.")
+        if len(found.pages) >= limit:
+            ctx.log(f"Stopped at the limit of {limit} pages. You can raise it in Settings.")
+        else:
+            ctx.log(f"Stopped after {found.tried} addresses, because most were not pages. You can raise the limit in "
+                    "Settings.")
     ctx.log(f"Pages found: {len(found.pages)}")
     return found.pages
 
