@@ -1,4 +1,5 @@
 import re
+from copy import copy
 
 from ..lookup import fingerprint_cpes
 from .crawl import parsed
@@ -13,6 +14,7 @@ LIBRARIES = {
     "Moment.js": r"moment\.js[\s/!]*version\s*:\s*(\d+\.\d+\.\d+)",
     "Lodash": r"lodash (?:\(Custom Build\) )?(?:lodash\.com/license \| )?v?(\d+\.\d+\.\d+)",
 }
+MAX_ELEMENTS = 5000  # the library takes about a millisecond for each, and Stop has to wait for it
 
 
 def technologies(ctx):
@@ -31,7 +33,8 @@ def technologies(ctx):
         if signature not in signatures:
             signatures.add(signature)
             try:
-                found |= {(name, tech["version"]) for name, tech in analyzer.analyze_from_response(page, "fast").items()}
+                found |= {(name, tech["version"])
+                          for name, tech in analyzer.analyze_from_response(_shortened(ctx, page), "fast").items()}
             except ValueError:  # the library does not expect malformed script addresses
                 ctx.gap(f"Technologies could not be read from {page.url}, because it has a malformed script address.")
     versioned = {name for name, version in found if version}
@@ -40,6 +43,19 @@ def technologies(ctx):
         ctx.technologies.append((name, version, fingerprint_cpes().get(name.lower(), "")))
         ctx.on_technology(name, version, fingerprint_cpes().get(name.lower(), ""), ctx.source)
     ctx.log(f"Technologies found: {len(found)}")
+
+
+def _shortened(ctx, page):
+    """The page, or if it is very large a copy with only the elements that say most about its software."""
+    soup = parsed(page)
+    if len(soup.find_all(True)) <= MAX_ELEMENTS:
+        return page
+    ctx.gap(f"Technologies were read from only the headers, scripts and links of {page.url}, because the page is very "
+            "large.")
+    short = copy(page)
+    short._content = "".join(map(str, soup.find_all(["meta", "script", "link"], limit=MAX_ELEMENTS))).encode()
+    short.encoding = "utf-8"
+    return short
 
 
 def _signature(page):
