@@ -9,7 +9,7 @@ MAX_APIS = 20
 
 def _csp(value):
     directives = {}
-    for part in value.split(";"):
+    for part in re.split("[;,]", value):  # a header that is sent twice arrives as one, joined by a comma
         words = part.split()
         if words:
             directives.setdefault(words[0].lower(), [word.lower() for word in words[1:]])

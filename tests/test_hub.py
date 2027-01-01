@@ -3,6 +3,7 @@ import json
 import os
 import re
 import socket
+import ssl
 import subprocess
 import sys
 from http.server import BaseHTTPRequestHandler
@@ -64,6 +65,20 @@ def test_failures_are_explained(serve, monkeypatch):  # noqa: F811
     monkeypatch.setattr(hub, "MAX_UPLOAD", 1)
     with pytest.raises(hub.HubError, match="too large to upload"):
         hub.upload(server, TOKEN, "{}")
+
+
+def test_a_certificate_is_trusted_only_if_the_system_does(serve, tmp_path, monkeypatch):  # noqa: F811
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=x",
+                    "-addext", "subjectAltName=IP:127.0.0.1", "-addext", "keyUsage=critical,digitalSignature,keyCertSign",
+                    "-keyout", tmp_path / "k", "-out", tmp_path / "c"], check=True, capture_output=True)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(tmp_path / "c", tmp_path / "k")
+    monkeypatch.setattr(Refusing, "answer", b'{"user": "ann"}')
+    server = serve(Refusing, context).rstrip("/")
+    with pytest.raises(hub.HubError, match="may not trust its certificate"):
+        hub.check(server, TOKEN)
+    monkeypatch.setattr(hub, "CERTIFICATES", str(tmp_path / "c"))
+    assert hub.check(server, TOKEN) == "ann"
 
 
 @pytest.fixture

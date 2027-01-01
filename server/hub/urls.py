@@ -5,9 +5,11 @@ from django.contrib.staticfiles.views import serve
 from django.urls import path
 
 from . import views
+from .forms import LoginForm
 
 urlpatterns = [
-    path("login/", LoginView.as_view(template_name="hub/login.html", redirect_authenticated_user=True), name="login"),
+    path("login/", LoginView.as_view(template_name="hub/login.html", authentication_form=LoginForm,
+                                     redirect_authenticated_user=True), name="login"),
     path("logout/", LogoutView.as_view(), name="logout"),
     path("", views.dashboard, name="dashboard"),
     path("reports/", views.reports, name="reports"),

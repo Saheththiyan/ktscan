@@ -3,10 +3,12 @@ import hashlib
 import json
 import secrets
 from base64 import b64decode
+from datetime import timedelta
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
+from django.utils import timezone
 
 from ktscan import report as shared
 from ktscan.db import CONFIDENCE, STATUS, still_hidden
@@ -168,3 +170,24 @@ class Token(models.Model):
         scheme, _, secret = request.headers.get("Authorization", "").partition(" ")
         return cls.objects.select_related("owner").filter(
             digest=cls.hash(secret), owner__is_active=True).first() if scheme == "Bearer" else None
+
+
+class FailedLogin(models.Model):
+    """The wrong passwords of the last minutes, so that nobody can go on guessing. They are in the database because the
+    server's processes share no memory."""
+    MAX, PAUSE = 10, timedelta(minutes=15)
+    who = models.CharField(max_length=64, db_index=True)  # a hash, because people also type passwords in the name field
+    at = models.DateTimeField(auto_now_add=True)
+
+    @classmethod
+    def expect(cls, name, address):
+        """Count a login as failed before its password is checked, so that many at once cannot get past the limit.
+        Returns what to delete if it succeeds, or None if there were too many."""
+        who = hashlib.sha256(f"{address} {name}".encode()).hexdigest()
+        with transaction.atomic():
+            cls.objects.filter(at__lt=timezone.now() - cls.PAUSE).delete()
+            found = cls.objects.filter(who=who)
+            if found.count() >= cls.MAX:
+                return None
+            cls.objects.create(who=who)
+        return found

@@ -55,6 +55,7 @@ def join(base, address):
     try:
         url = urljoin(base, address.strip())
         urlsplit(url)
+        url.encode()  # half a character, such as \ud800 in JSON, could not be written to a report
         return url
     except ValueError:
         return ""

@@ -10,7 +10,7 @@ DATA_DIR="$SHARE/ktscan"
 ENTRY="$SHARE/applications/ktscan.desktop"
 COMMAND=/usr/local/bin/ktscan
 OLD=black-box-testing-tool  # the name before KTScan
-LIBRARIES=(python3-venv libglib2.0-0 libfontconfig1 libwayland-cursor0 libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libdbus-1-3 fonts-dejavu-core xvfb libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0)
+LIBRARIES=(python3-venv ca-certificates libglib2.0-0 libfontconfig1 libwayland-cursor0 libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libdbus-1-3 fonts-dejavu-core xvfb libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0)
 # Optional, for the Tools page. KTScan does not run dirb, but its small package has the wordlist that ffuf uses.
 TOOLS=(nmap rustscan wafw00f sslscan nuclei wpscan ffuf dirb wordlists)
 SUDO=sudo; [[ $EUID -eq 0 ]] && SUDO=""

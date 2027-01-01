@@ -7,6 +7,7 @@ from .net import parse_target
 from .report import MAX_UPLOAD
 
 LOCAL = ("localhost", "127.0.0.1", "::1")
+CERTIFICATES = "/etc/ssl/certs/ca-certificates.crt"  # the system's, so that it can trust a company's own authority
 
 
 class HubError(Exception):
@@ -34,6 +35,7 @@ def parse_token(text):
 def _send(method, server, token, body=None):
     with requests.Session() as http:
         http.trust_env = False  # a password for this host in ~/.netrc would replace the token
+        http.verify = CERTIFICATES
         try:
             # Redirects are not followed, because they could take the report to another server.
             response = http.request(method, f"{server}/upload/", data=body, timeout=(8, 120), allow_redirects=False,

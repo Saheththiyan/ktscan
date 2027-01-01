@@ -14,10 +14,10 @@ import demo_site
 from ktscan.checks import CHECKS, Context, crawl
 from ktscan.checks.disclosure import FILES, MAX_FOLDERS, TRACE_RE, _folders, directory_listing, exposed_files
 from ktscan.checks.headers import security_headers
-from ktscan.checks.technology import LIBRARIES
+from ktscan.checks.technology import LIBRARIES, MAX_ELEMENTS, technologies
 from ktscan.db import Database
 from ktscan.issues import RULES, make
-from ktscan.net import MAX_BODY, Client, OutOfScope, Session, Stopped, parse_target, parse_targets
+from ktscan.net import MAX_BODY, Client, OutOfScope, Session, Stopped, join, parse_target, parse_targets
 from ktscan.scoring import score_vector
 
 
@@ -162,6 +162,11 @@ def test_target_accepts(text, url):
 def test_target_rejects(text):
     with pytest.raises(ValueError):
         parse_target(text)
+
+
+def test_malformed_addresses_are_left_out():
+    assert join("http://a.example/b/", "ü?c=1") == "http://a.example/b/ü?c=1"
+    assert join("http://a.example/", "http://[bad/x") == join("http://a.example/", "/delete/\ud800") == ""
 
 
 def test_scope_is_locked_to_host(serve):
@@ -313,6 +318,9 @@ def test_a_dropped_connection_does_not_end_the_search_for_exposed_files(serve):
     ({"Content-Security-Policy": "frame-ancestors"}, set()),
     ({"Content-Security-Policy": "frame-ancestors 'self' https://partner.example"}, set()),
     ({"Content-Security-Policy": "frame-ancestors *"}, {"clickjacking"}),
+    # Two headers, as the library joins them.
+    ({"Content-Security-Policy": "default-src 'self', frame-ancestors 'none'"}, set()),
+    ({"Content-Security-Policy": "frame-ancestors 'none', script-src *"}, set()),
     # Browsers then ignore the older header.
     ({"Content-Security-Policy": "frame-ancestors https:", "X-Frame-Options": "DENY"}, {"clickjacking"})])
 def test_a_missing_header_and_clickjacking_are_two_issues(headers, kinds):
@@ -328,6 +336,17 @@ def test_folders_searched_have_a_limit():
     folders = _folders(ctx)
     assert folders[:4] == ["", "/x", "/deep", "/deep/0"] and len(folders) == MAX_FOLDERS
     assert "20 of the site's 43 folders" in gaps[0]
+
+
+@pytest.mark.parametrize("rows", [1, MAX_ELEMENTS])
+def test_a_very_large_page_does_not_hold_up_the_scan(serve, rows):
+    body = b"<meta name=generator content='WordPress 5.8.1'>" + b"<p>\xfc</p>" * rows
+    ctx = Context(Client(parse_target(serve(answering(body, Server="nginx/1.18.0"))), rate=1000), None, lambda text: None,
+                  max_pages=1)
+    technologies(ctx)
+    assert {("WordPress", "5.8.1"), ("Nginx", "1.18.0")} <= {tech[:2] for tech in ctx.technologies}
+    assert len(ctx.gaps) == (rows > 1)
+    assert ctx.home.text.count("<p>") == rows  # the other checks still get all of it
 
 
 def test_cors_on_the_api_that_scripts_use(serve):
