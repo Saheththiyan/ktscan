@@ -109,6 +109,7 @@ KTScan opens the site in a real Chromium or Chrome window on an invisible screen
   ![The demo site next to the developer tools, with its response headers framed because Content-Security-Policy is missing](docs/headers.png)
 
 - **No picture:** issues that a browser cannot show, such as an old TLS version, or a version whose source is not found again, have written evidence only.
+- **Blocked:** if the site starts to block KTScan, its block page is never used as proof. The log and the report then say so. Ask the owner to allow the scan, or wait and scan again with a lower request limit.
 
 **Screenshots show real passwords and keys that the site exposes, and logged-in pages can show personal data. Send reports only to the owner of the site, over a secure channel.** Your own pasted login is not sent to other sites. It is hidden in the developer tools and if a page repeats it, and so are the values of all cookies.
 

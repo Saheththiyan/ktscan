@@ -178,6 +178,21 @@ def test_a_block_page_is_never_shown_as_proof(serve, shown, status):
     Guarded.blocked = True
     screenshots.take(ctx, found, lambda *shot: None)
     assert not shown, shown
+    said = [gap for gap in ctx.gaps if "blocking KTScan" in gap]  # once, and only if the answer itself says so
+    assert len(said) == (status == 403)
+    assert all("answered 403" in gap and f"{len(found)} issue(s)" in gap for gap in said)
+    assert status == 200 or not any("No screenshot" in line for line in ctx.messages)
+
+
+def test_a_site_that_always_refused_is_not_said_to_block(serve, shown):
+    class Refusing(Weak):
+        def send_response(self, *args):
+            super().send_response(403)
+    found = []
+    ctx = context(serve(Refusing), found=found)
+    dict(CHECKS)["Security headers"](ctx)
+    screenshots.take(ctx, found[:1], lambda *shot: None)
+    assert len(shown) == 1 and not ctx.gaps
 
 
 def test_bad_certificate(serve, certificate, shown):

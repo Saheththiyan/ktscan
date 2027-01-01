@@ -39,6 +39,7 @@ BROWSERS = ("chromium", "google-chrome")
 SANDBOX = True
 WIDTH, HEIGHT = 1280, 900
 MAX_REQUESTS, MAX_SECONDS, MAX_WAIT = 300, 25, 3  # for one page; the last is for each request
+BLOCKED = (403, 429, 503)  # what firewalls and request limits answer
 
 # Issues that can be seen by opening the address.
 ON_PAGE = {"exposed-env", "exposed-git", "exposed-status", "found-path", "listing", "login-http", "no-https", "robots",
@@ -130,18 +131,30 @@ def take(ctx, findings, on_image):
     """Call on_image(finding, PNG) for each finding that can be shown. One that fails is logged and the rest go on."""
     with _open_browser(ctx.target) as (browser, screen):
         from playwright.sync_api import Error
-        camera = _Camera(ctx, browser, screen)
-        for finding in findings:
-            ctx.check_stop()
-            try:
-                image, reason = camera.shoot(finding), "there is nothing to show in a browser, or it is no longer there"
-            except (Error, requests.RequestException, OutOfScope) as error:
+        camera, blocked = _Camera(ctx, browser, screen), []
+        try:
+            for finding in findings:
                 ctx.check_stop()
-                image, reason = None, ctx.client.session.redact(str(error)).partition("\n")[0]
-            if image:
-                on_image(finding, image)
-            else:
-                ctx.log(f"No screenshot of “{finding.title}”: {reason}.")
+                camera.blocked = None
+                try:
+                    image = camera.shoot(finding)
+                    reason = "there is nothing to show in a browser, or it is no longer there"
+                except (Error, requests.RequestException, OutOfScope) as error:
+                    ctx.check_stop()
+                    image, reason = None, ctx.client.session.redact(str(error)).partition("\n")[0]
+                if image:
+                    on_image(finding, image)
+                elif camera.blocked:
+                    blocked.append(camera.blocked)
+                else:
+                    ctx.log(f"No screenshot of “{finding.title}”: {reason}.")
+        finally:  # also if it was stopped, because the report must say it
+            if blocked:
+                login = ", or the login has ended" if ctx.client.session else ""
+                ctx.gap(f"The site seems to have started blocking KTScan{login}: it answered {blocked[0]} to addresses "
+                        f"that worked before. {len(blocked)} issue(s) have no screenshot because of that, and checks late "
+                        "in the scan may have missed something. Ask the owner of the site to allow the scan, or wait and "
+                        "scan again with a lower request limit.")
 
 
 class _Camera:
@@ -152,6 +165,7 @@ class _Camera:
         self.responses = {}  # url: (response, time)
         self.outside = {}  # host: client without the login
         self.same = {}  # response: whether it is still the page that was checked
+        self.blocked = None  # the status, if the site refused an address of the current finding that worked before
 
     def shoot(self, finding):
         """A PNG that proves the finding, or None if there is nothing to show beyond the written evidence."""
@@ -172,7 +186,7 @@ class _Camera:
         if kind == "clickjacking":
             if not self._is_same(url, self._live(url)):
                 return None
-            if not (image := self._window(url, framed=True)):
+            if not (image := self._window(url, framed=True)) and not self.blocked:
                 self.ctx.gap(f"{url} did not show inside a page of another site, although its headers allow that. Test "
                              "clickjacking by hand there.")
             return image
@@ -192,6 +206,7 @@ class _Camera:
             origin = re.match(r"Sent Origin: (\S+)|", evidence)[1] or "null"
             names, sent = ("Access-Control-Allow-Origin", "Access-Control-Allow-Credentials"), {"Origin": origin}
             response = self.ctx.client.get(url, headers=sent)
+            self._note_block(url, response.status_code)
             if names[0] not in response.headers or not self._is_same(url, response):
                 return None
             return self._headers(url, names, sent=sent, live=response)
@@ -230,12 +245,21 @@ class _Camera:
             return False
         return self._is_same(url, response)
 
+    def _seen(self, url):
+        """The page that the scan got at an address, or None."""
+        return next((page for page in vars(self.ctx).get("pages", ()) if page.url == url), None)
+
+    def _note_block(self, url, status):
+        page = self._seen(url)  # the entered address may have been refused from the start, and then this is nothing new
+        if status in BLOCKED and (page is None or page.status_code != status):
+            self.blocked = status
+
     def _is_same(self, url, response):
         """Whether an answer is still the page that the scan looked at. Retake has not seen it before, and can only tell
         that it is no error."""
         if response not in self.same:
-            page = next((page for page in vars(self.ctx).get("pages", ()) if page.url == url), None)
-            if not page:
+            page = self._seen(url)
+            if page is None:  # an answer with an error status counts as false
                 self.same[response] = response.status_code < 400
             elif (response.status_code, response.url) != (page.status_code, page.url):
                 self.same[response] = False
@@ -253,6 +277,7 @@ class _Camera:
         frame_headers opens DevTools: it gets the response headers and returns which to frame, or None. framed shows the
         address inside ATTACKER."""
         response = response or self.ctx.client.get(url)
+        self._note_block(url, response.status_code)
         if response.is_redirect:
             return None
         session = self.ctx.client.session
@@ -325,6 +350,7 @@ class _Camera:
                     raise
             self.ctx.check_stop()
             if received and received[0] != response.status_code:
+                self._note_block(url, received[0])
                 return None  # the site answers the browser in another way
             if not (warn or framed) and not self.ctx.client.in_scope(page.url.removeprefix("view-source:")):
                 return None
@@ -381,6 +407,7 @@ class _Camera:
     def _live(self, url):
         if url not in self.responses:
             self.responses[url] = self.ctx.client.get(url)
+        self._note_block(url, self.responses[url].status_code)
         return self.responses[url]
 
     def _source(self, url, text):
