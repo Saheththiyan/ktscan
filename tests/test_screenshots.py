@@ -194,6 +194,23 @@ def test_headers_are_shown_in_devtools(serve, monkeypatch):
     assert [width for width, _ in take()] == [1280] * 3 and "headers as a table" in ctx.messages[0]
 
 
+def test_devtools_that_opens_slowly_is_waited_for(serve, monkeypatch):
+    ctx, sizes, run, asked = context(serve(Weak)), [], devtools.DevTools._run, []
+
+    def slow(self, code, **values):
+        asked.append(code)
+        if len(asked) == 1:
+            raise devtools.DevToolsError("No answer")  # the empty page was just replaced
+        if len(asked) < 5:  # still empty, so there is nothing to load
+            code = code.replace("location.protocol", "'about:'").replace("await load(", "await import('./' + ")
+            assert "import(" not in code, "used before it had loaded"
+        return run(self, code, **values)
+    monkeypatch.setattr(devtools.DevTools, "_run", slow)
+    screenshots.take(ctx, [make("csp-missing", ctx.target.url, "x", "test")],
+                     lambda _, image: sizes.append(QImage.fromData(image).width()))
+    assert sizes == [devtools.WIDTH] and not ctx.messages
+
+
 @pytest.mark.parametrize("secure", [False, True])
 @pytest.mark.parametrize("kind", ["no-https", "referrer-missing"])  # the second opens DevTools
 def test_browser_loads_outside_content_but_cannot_go_around_the_app(serve, certificate, secure, kind):
