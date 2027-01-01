@@ -156,6 +156,30 @@ def test_clickjacking_is_shown_only_if_the_browser_really_frames_the_page(serve,
     assert sum("inside a page of another site" in gap for gap in ctx.gaps) == 6 - len(images)
 
 
+@pytest.mark.parametrize("status", [403, 200])
+def test_a_block_page_is_never_shown_as_proof(serve, shown, status):
+    """A firewall can answer every address with its own page, which has none of the headers the site lacks either."""
+    class Guarded(Weak):
+        blocked = False
+
+        def do_GET(self):
+            if not self.blocked:
+                return super().do_GET()
+            self.send_response(status)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(b"<h1>Access denied</h1>Please confirm that you are a human visitor.")
+    found = []
+    ctx = context(serve(Guarded), found=found)
+    for _, check in CHECKS:
+        check(ctx)
+    assert {"csp-missing", "clickjacking", "exposed-env", "banner", "cors-credentials"} <= {f.kind for f in found}
+    found.append(make("found-path", ctx.target.url + "old", f"GET {ctx.target.url}old answered 500 with 9 bytes.", "test"))
+    Guarded.blocked = True
+    screenshots.take(ctx, found, lambda *shot: None)
+    assert not shown, shown
+
+
 def test_bad_certificate(serve, certificate, shown):
     url = serve(Weak, certificate)
     ctx, images = context(url), []
@@ -212,7 +236,7 @@ def test_devtools_that_opens_slowly_is_waited_for(serve, monkeypatch):
 
 
 @pytest.mark.parametrize("secure", [False, True])
-@pytest.mark.parametrize("kind", ["no-https", "referrer-missing"])  # the second opens DevTools
+@pytest.mark.parametrize("kind", ["found-path", "referrer-missing"])  # the second opens DevTools
 def test_browser_loads_outside_content_but_cannot_go_around_the_app(serve, certificate, secure, kind):
     """A hostile page tries every way out. Only plain content may be fetched, without the login."""
     hits = []
@@ -257,7 +281,7 @@ def test_browser_loads_outside_content_but_cannot_go_around_the_app(serve, certi
             self.send_header("Content-Type", "text/html")
             self.end_headers()
             self.wfile.write(f"""<link rel=stylesheet href=/reset.css><link rel=preconnect href="{out}">
-                <img src="{cdn}moved"><iframe src="{cdn}frame"></iframe><p>{'mysessionsecret' if kind == 'no-https' else ''}</p>
+                <img src="{cdn}moved"><iframe src="{cdn}frame"></iframe><p>{'mysessionsecret' if kind == 'found-path' else ''}</p>
                 <script>
                 //# sourceMappingURL=/map
                 </script><script>
