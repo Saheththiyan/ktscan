@@ -9,6 +9,7 @@ from django.contrib.auth.models import User
 from django.core.management import CommandError, call_command
 from django.test import RequestFactory, TestCase
 from django.urls import reverse
+from django.utils import timezone
 from django.views.defaults import server_error
 
 from ktscan.db import Database
@@ -16,7 +17,7 @@ from ktscan.documents import DocumentError
 from ktscan.issues import make
 from ktscan.report import to_json
 
-from .models import MAX_DEPTH, NOT_A_REPORT, Issue, Report, Token
+from .models import MAX_DEPTH, NOT_A_REPORT, FailedLogin, Issue, Report, Token
 
 NASTY = "<script>alert(1)</script>"
 PNG = b"\x89PNG\r\n\x1a\nnot really a picture"
@@ -214,6 +215,21 @@ class HubTest(TestCase):
                                                                        "new_password2": PASSWORD + "2"})
         self.bob.refresh_from_db()
         self.assertTrue(self.bob.check_password(PASSWORD + "2"))
+
+    @patch.object(FailedLogin, "MAX", 3)
+    def test_guessing_passwords_is_stopped(self):
+        def login(password, name="ann", address="10.0.0.5"):
+            page = self.client_class().post("/login/", {"username": name, "password": password},
+                                            headers={"X-Forwarded-For": address})
+            return "in" if page.status_code == 302 else "paused" if b"Too many wrong" in page.content else "wrong"
+        self.assertEqual([login("x"), login("x"), login(PASSWORD)], ["wrong", "wrong", "in"])  # starts again from 0
+        self.assertEqual([login("x"), login("x"), login(""), login("x")], ["wrong", "wrong", "wrong", "paused"])
+        self.assertEqual([login(PASSWORD), login(PASSWORD, address="1.2.3.4, 10.0.0.5")], ["paused", "paused"])
+        self.assertEqual([login(PASSWORD, "bob"), login(PASSWORD, address="10.0.0.6")], ["in", "in"])
+        self.assertNotIn("ann", repr(FailedLogin.objects.values()))
+        FailedLogin.objects.update(at=timezone.now() - FailedLogin.PAUSE)
+        self.assertEqual(login(PASSWORD), "in")
+        self.assertFalse(FailedLogin.objects.exists())
 
     def test_password_and_tokens(self):
         self.client.force_login(self.ann)

@@ -81,11 +81,12 @@ Models: `Report` (one scan, with its owner and folder path), `Issue` (one findin
 - `DEBUG` stays off, also with `KTSCAN_HUB_DEV=1`. Every missing or forbidden page, admin pages included, gives the same 404, which says nothing about why. Errors go to the console.
 - `annotate(Count(...))` drops the model's usual order, so such a query needs its own `order_by`.
 - Looks: the hub must look like the desktop app, which is the model: the same colours, sizes, columns, words and dates. Plain CSS in `hub.css`, in light and dark, repeats `ui/theme.py`, so change both together (`test_the_hub_has_the_same_colours_and_icons` compares colours and icons). The Reports page is the desktop's History, and the issues of a report are its Issues table. Icons are in `templatetags/hub.py`, and forms are drawn by `fields.html`. Things open and close with `<details>`, because there are no scripts. Check changes in light, dark and at phone width.
+- `FailedLogin` pauses a name for 15 minutes after 10 wrong passwords from one address, which is the last one in `X-Forwarded-For`, so Gunicorn must be reachable only through Caddy.
 - Accounts are disabled, never deleted. Upload tokens are stored as hashes, and are shown once.
 
 Still open:
-- Phase 5: Docker Compose behind Caddy, backups, VPN, the upload limit in Caddy, `FORWARDED_ALLOW_IPS` for Gunicorn (it trusts only a Caddy at 127.0.0.1, so from another container every login gives 403; set it to Caddy's address or the network that only the two share, both tried with Gunicorn 27, and publish only Caddy's port), a limit on password guessing, HSTS, and the static files. The database is not encrypted.
-- `docs/KTScan-Hub-Hosting-Guide.pdf` has no source in the repo. Its section 6.3 is out of date: the app now trusts the authorities of the system (see the README), and adding one to certifi does nothing.
+- Phase 5: Docker Compose behind Caddy, backups, VPN, the upload limit in Caddy, `FORWARDED_ALLOW_IPS` for Gunicorn (it trusts only a Caddy at 127.0.0.1, so from another container every login gives 403; set it to Caddy's address or the network that only the two share, both tried with Gunicorn 27, and publish only Caddy's port), HSTS, and the static files. The database is not encrypted.
+- `docs/KTScan-Hub-Hosting-Guide.pdf` has no source in the repo. Two parts are out of date. Section 5 says that password guessing is not limited. In section 6.3, adding an authority to certifi does nothing any more: the app now trusts those of the system (see the README).
 
 ## Adding a check
 
