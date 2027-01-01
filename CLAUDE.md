@@ -86,7 +86,7 @@ Models: `Report` (one scan, with its owner and folder path), `Issue` (one findin
 
 Still open:
 - Phase 5: Docker Compose behind Caddy, backups, VPN, the upload limit in Caddy, `FORWARDED_ALLOW_IPS` for Gunicorn (it trusts only a Caddy at 127.0.0.1, so from another container every login gives 403; set it to Caddy's address or the network that only the two share, both tried with Gunicorn 27, and publish only Caddy's port), HSTS, and the static files. The database is not encrypted.
-- `docs/KTScan-Hub-Hosting-Guide.pdf` has no source in the repo. Two parts are out of date. Section 5 says that password guessing is not limited. In section 6.3, adding an authority to certifi does nothing any more: the app now trusts those of the system (see the README).
+- The guides in `docs/` are made with LaTeX, and their source is not in the repo. The app guide (section 8.1) and the hosting guide (sections 5 and 6) say how certificates are trusted and how logins are limited, so a change there needs new PDFs.
 
 ## Adding a check
 
