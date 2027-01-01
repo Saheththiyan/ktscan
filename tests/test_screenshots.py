@@ -107,6 +107,8 @@ def test_images_prove_the_issues(serve, shown):
     assert by_kind["outdated"] == (site + "static/app.js", "jQuery v3.4.1", False)
     assert red(images[id(detected[0])]) > 50 and not red(images[id(next(f for f in order if f.kind == "robots"))])
     assert ("X-Powered-By", "PHP/5.6.1", "found") in by_kind["eol"]
+    assert by_kind["clickjacking"] == (site, "", False)
+    assert "X-Frame-Options" not in {name for name, _, mark in by_kind["framing"] if not mark}
     names = [name for name, _, mark in by_kind["csp-missing"] if not mark]
     assert "Content-Type" in names and "Content-Security-Policy" not in names
     assert [r for r in by_kind["cookie-httponly"] if r[2]] == [("Set-Cookie", "sid=[value hidden]; Path=/", "found")]
@@ -126,6 +128,32 @@ def test_cookie_is_shown_in_the_response_that_sets_it(serve, shown):
         assert value.startswith(f"{finding.param}=[value hidden]")
         assert not absent or absent[0][0] == f"Cookie {finding.param}"
     assert "secret" not in repr(shown)
+
+
+@pytest.mark.parametrize("secure", [False, True])
+def test_clickjacking_is_shown_only_if_the_browser_really_frames_the_page(serve, certificate, secure):
+    class Framed(Weak):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            if self.path == "/refuses":
+                self.send_header("X-Frame-Options", "DENY")
+            if self.path == "/policy":
+                self.send_header("Content-Security-Policy", "frame-ancestors 'self'")
+            self.end_headers()
+            script = {"/hides": "if (top !== self) document.documentElement.style.display = 'none'",
+                      "/leaves": "if (top !== self) top.location = self.location"}.get(self.path, "")
+            self.wfile.write(f"<body style='background:#00f'><script>{script}</script>mysessionsecret"[
+                :None if self.path == "/echoes" else -15].encode())
+    site = serve(Framed, certificate if secure else None)
+    ctx, images = context(site, Session.parse("sid=mysessionsecret")), {}
+    findings = [make("clickjacking", site + path, "x", "test")
+                for path in ("open?a=<b>", "leaves", "refuses", "policy", "hides", "echoes")]
+    screenshots.take(ctx, findings, lambda f, image: images.update({f.url.removeprefix(site): image}))
+    assert set(images) - {"leaves"} == {"open?a=<b>"}, ctx.messages  # browsers may stop a page from leaving
+    picture = QImage.fromData(images["open?a=<b>"])
+    assert picture.pixelColor(640, 700).name() in ("#7f7fff", "#8080ff")  # blue, half transparent on white
+    assert sum("inside a page of another site" in gap for gap in ctx.gaps) == 6 - len(images)
 
 
 def test_bad_certificate(serve, certificate, shown):

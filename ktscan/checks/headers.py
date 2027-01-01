@@ -44,9 +44,15 @@ def security_headers(page):
             if not age or int(age[1]) < 15768000:
                 yield "hsts-weak", f"Strict-Transport-Security: {hsts}", ""
 
-    frame = headers.get("X-Frame-Options", "")
-    if "frame-ancestors" not in csp and frame.strip().upper() not in ("DENY", "SAMEORIGIN"):
+    frame, ancestors = headers.get("X-Frame-Options", ""), csp.get("frame-ancestors")
+    # A server that sends the header twice is protected too. Browsers ignore it if there is a frame-ancestors.
+    refused = {value.strip().upper() for value in frame.split(",")} in ({"DENY"}, {"SAMEORIGIN"})
+    if ancestors is None and not refused:
         yield "framing", f"No frame-ancestors directive. X-Frame-Options: {frame or 'not set'}", ""
+    if not refused if ancestors is None else {"*", "http:", "https:"} & set(ancestors):
+        allowed = "not set" if ancestors is None else " ".join(ancestors)
+        yield "clickjacking", ("Any other site can show this page in a frame, and so trick visitors into clicking on "
+                               f"it.\nframe-ancestors: {allowed}\nX-Frame-Options: {frame or 'not set'}"), ""
     if headers.get("X-Content-Type-Options", "").strip().lower() != "nosniff":
         yield "nosniff-missing", "X-Content-Type-Options is not set to nosniff.", ""
     if "Referrer-Policy" not in headers:
