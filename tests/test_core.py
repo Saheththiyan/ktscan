@@ -17,7 +17,7 @@ from ktscan.checks.headers import security_headers
 from ktscan.checks.technology import LIBRARIES
 from ktscan.db import Database
 from ktscan.issues import RULES, make
-from ktscan.net import MAX_BODY, Client, OutOfScope, Session, Stopped, parse_target, parse_targets
+from ktscan.net import MAX_BODY, Client, OutOfScope, Session, Stopped, join, parse_target, parse_targets
 from ktscan.scoring import score_vector
 
 
@@ -162,6 +162,11 @@ def test_target_accepts(text, url):
 def test_target_rejects(text):
     with pytest.raises(ValueError):
         parse_target(text)
+
+
+def test_malformed_addresses_are_left_out():
+    assert join("http://a.example/b/", "ü?c=1") == "http://a.example/b/ü?c=1"
+    assert join("http://a.example/", "http://[bad/x") == join("http://a.example/", "/delete/\ud800") == ""
 
 
 def test_scope_is_locked_to_host(serve):
