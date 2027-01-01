@@ -131,6 +131,11 @@ KTScan Hub is an optional web app, in [`server/`](server), where a team keeps it
 - Tick **Leave out of the HTML, PDF and Word reports** on an issue that clients should not see, such as a false positive. It stays visible in the hub and in the JSON export. The tick carries over to the next scan, unless the issue scores higher there or its evidence changed.
 - Deleting a report in one place does not delete it in the other.
 - The address must start with `https://`, except for a hub on your own computer.
+- If the hub's certificate comes from your own authority, make each computer that uploads trust it once. Updates of KTScan keep this:
+
+  ```bash
+  sudo cp ktscan-ca.crt /usr/local/share/ca-certificates/ && sudo update-ca-certificates
+  ```
 
 ## Privacy
 
