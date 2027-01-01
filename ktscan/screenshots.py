@@ -57,6 +57,12 @@ td:first-child { width: 330px; font-weight: 600; }
 .found td { background: #ffe88a; } .absent td { background: #fde4e1; color: #8c1d18; }
 """
 
+# A page of another site, as an attacker would make it. The browser itself decides whether the target shows in it.
+ATTACKER = """<!DOCTYPE html><meta charset="utf-8"><title>Clickjacking Test</title>
+<style>iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; opacity: 0.5; }</style>
+<h1>Clickjacking Test</h1><h2>URL: {shown} is vulnerable to Clickjacking</h2><iframe src="{address}"></iframe>
+"""
+
 
 class ScreenshotError(Exception):
     """No screenshots can be taken. The message is written for the user."""
@@ -157,6 +163,11 @@ class _Camera:
             return self._window(url, warn=True)
         if kind in ON_PAGE:
             return self._window(url)
+        if kind == "clickjacking":
+            if not (image := self._window(url, framed=True)):
+                self.ctx.gap(f"{url} did not show inside a page of another site, although its headers allow that. Test "
+                             "clickjacking by hand there.")
+            return image
         if kind in ("leaked-key", "google-key"):
             return self._key(finding)
         if kind == "html-comment":
@@ -183,10 +194,12 @@ class _Camera:
 
     # What to show
 
-    def _window(self, url, find="", source=False, warn=False, response=None, frame_headers=None):
+    def _window(self, url, find="", source=False, warn=False, response=None, frame_headers=None,
+                framed=False):
         """A photo of the browser window at an address, or None if it leaves the target. If find is given, that text is
         selected and framed. source shows the page's code, and warn lets the browser stop at a bad certificate.
-        frame_headers opens DevTools: it gets the response headers and returns which to frame, or None."""
+        frame_headers opens DevTools: it gets the response headers and returns which to frame, or None. framed shows the
+        address inside ATTACKER."""
         response = response or self.ctx.client.get(url)
         if response.is_redirect:
             return None
@@ -194,16 +207,24 @@ class _Camera:
         echoed = session.redact(response.text) != response.text
         shown_as = response.headers.get("Content-Type", "").partition(";")[0].strip().lower()
         readable = shown_as.startswith("text/") or shown_as.endswith(("html", "json", "xml", "javascript"))
-        direct = (response.url.startswith("https:") or frame_headers) and readable and not echoed
-        if frame_headers and not direct:
+        direct = (response.url.startswith("https:") or frame_headers or framed) and readable and not echoed
+        if (frame_headers or framed) and not direct:
             return None
+        address = ("view-source:" if source else "") + response.url
+        if framed:
+            file = self.screen.with_name("clickjacking.html")  # in a folder that is deleted with the screen
+            file.write_text(ATTACKER.replace("{shown}", self._safe(response.url))
+                            .replace("{address}", escape(response.url)))
+            address = file.as_uri()
         requested, deadline = 0, time.monotonic() + MAX_SECONDS
         hanging = set()  # live-update addresses that answer only when there is news, and are asked again and again
 
         def answer(route):
             nonlocal requested
-            requested += 1
             request = route.request
+            if framed and request.url == address:
+                return route.continue_()
+            requested += 1
             if request.method != "GET" or _risky(request.url) or self._leaves(request):
                 return route.abort()
             path = request.url.partition("?")[0]
@@ -246,12 +267,12 @@ class _Camera:
             page = context.new_page()
             tools = devtools.DevTools(self.browser, context, page) if frame_headers else None
             try:
-                page.goto(("view-source:" if source else "") + response.url, timeout=MAX_SECONDS * 1000)
+                page.goto(address, timeout=MAX_SECONDS * 1000)
             except Error:  # slow, so show what has loaded, or stopped at the certificate as wanted
                 if not (warn or requested):
                     raise
             self.ctx.check_stop()
-            if not warn and not self.ctx.client.in_scope(page.url.removeprefix("view-source:")):
+            if not (warn or framed) and not self.ctx.client.in_scope(page.url.removeprefix("view-source:")):
                 return None
             frames = [page.evaluate(FIND, find)] if find else []
             if frames == [None]:
@@ -267,6 +288,9 @@ class _Camera:
                 frames = [places[0][n] for n in chosen] or [places[1]]
             page.bring_to_front()
             page.wait_for_timeout(700)  # lets scripts and the window itself finish drawing
+            inside = [frame for frame in page.main_frame.child_frames if self.ctx.client.in_scope(frame.url)]
+            if framed and not (page.url == address and inside and inside[0].evaluate(VISIBLE)):
+                return None  # the browser refused, or the page's own script broke out of the frame or hid itself
             self.ctx.check_stop()
             size = (devtools.WIDTH, devtools.HEIGHT) if tools else (WIDTH, HEIGHT)
             return _photo(self.screen, frames, size)
@@ -402,6 +426,10 @@ class _Camera:
     def _safe(self, text):
         return escape(self.ctx.client.session.redact(text))
 
+
+# Some pages hide themselves when they are in a frame.
+VISIBLE = """() => [document.documentElement, document.body].every(part => part && part.checkVisibility(
+    {opacityProperty: true, visibilityProperty: true}))"""
 
 # Selects the text as a person would with the mouse, and returns where it is inside the window.
 FIND = """text => {

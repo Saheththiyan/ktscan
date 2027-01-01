@@ -13,6 +13,7 @@ import requests
 import demo_site
 from ktscan.checks import CHECKS, Context, crawl
 from ktscan.checks.disclosure import FILES, MAX_FOLDERS, TRACE_RE, _folders, directory_listing, exposed_files
+from ktscan.checks.headers import security_headers
 from ktscan.checks.technology import LIBRARIES
 from ktscan.db import Database
 from ktscan.issues import RULES, make
@@ -252,8 +253,9 @@ def test_session_is_sent_hidden_and_validated(serve):
 def test_weak_site(serve):
     found = run_checks(serve(Weak))
     kinds = {f.kind for f in found}
-    assert {"csp-missing", "framing", "nosniff-missing", "cookie-httponly", "cors-credentials", "banner", "robots",
-            "error-trace", "html-comment", "exposed-git", "exposed-env", "listing", "no-https", "leaked-key"} <= kinds
+    assert {"csp-missing", "framing", "clickjacking", "nosniff-missing", "cookie-httponly", "cors-credentials", "banner",
+            "robots", "error-trace", "html-comment", "exposed-git", "exposed-env", "listing", "no-https",
+            "leaked-key"} <= kinds
     assert "line 2, column 10" in next(f for f in found if f.kind == "leaked-key").evidence
     assert STRIPE not in repr(found)
     assert "hunter2secret" not in repr(found) and "supersecretvalue" not in repr(found)
@@ -301,6 +303,21 @@ def test_a_dropped_connection_does_not_end_the_search_for_exposed_files(serve):
     Drops.dropped = {path for path, *_ in FILES}
     with pytest.raises(requests.RequestException):  # the site stopped answering, so do not try every folder
         search()
+
+
+@pytest.mark.parametrize("headers, kinds", [
+    ({}, {"framing", "clickjacking"}), ({"X-Frame-Options": "ALLOWALL"}, {"framing", "clickjacking"}),
+    ({"X-Frame-Options": "sameorigin"}, set()), ({"X-Frame-Options": "SAMEORIGIN, SAMEORIGIN"}, set()),
+    ({"X-Frame-Options": "DENY, SAMEORIGIN"}, {"framing", "clickjacking"}),
+    ({"Content-Security-Policy": "frame-ancestors 'self'"}, set()),
+    ({"Content-Security-Policy": "frame-ancestors"}, set()),
+    ({"Content-Security-Policy": "frame-ancestors 'self' https://partner.example"}, set()),
+    ({"Content-Security-Policy": "frame-ancestors *"}, {"clickjacking"}),
+    # Browsers then ignore the older header.
+    ({"Content-Security-Policy": "frame-ancestors https:", "X-Frame-Options": "DENY"}, {"clickjacking"})])
+def test_a_missing_header_and_clickjacking_are_two_issues(headers, kinds):
+    page = SimpleNamespace(headers=headers, url="https://a.example/")
+    assert {kind for kind, *_ in security_headers(page)} & {"framing", "clickjacking"} == kinds
 
 
 def test_folders_searched_have_a_limit():
