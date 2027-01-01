@@ -313,6 +313,9 @@ def test_a_dropped_connection_does_not_end_the_search_for_exposed_files(serve):
     ({"Content-Security-Policy": "frame-ancestors"}, set()),
     ({"Content-Security-Policy": "frame-ancestors 'self' https://partner.example"}, set()),
     ({"Content-Security-Policy": "frame-ancestors *"}, {"clickjacking"}),
+    # Two headers, as the library joins them.
+    ({"Content-Security-Policy": "default-src 'self', frame-ancestors 'none'"}, set()),
+    ({"Content-Security-Policy": "frame-ancestors 'none', script-src *"}, set()),
     # Browsers then ignore the older header.
     ({"Content-Security-Policy": "frame-ancestors https:", "X-Frame-Options": "DENY"}, {"clickjacking"})])
 def test_a_missing_header_and_clickjacking_are_two_issues(headers, kinds):
