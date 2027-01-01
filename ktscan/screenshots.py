@@ -212,10 +212,8 @@ class _Camera:
             return None
         address = ("view-source:" if source else "") + response.url
         if framed:
-            file = self.screen.with_name("clickjacking.html")  # in a folder that is deleted with the screen
-            file.write_text(ATTACKER.replace("{shown}", self._safe(response.url))
-                            .replace("{address}", escape(response.url)))
-            address = file.as_uri()
+            address = "file:///clickjacking.html"  # answered below, because a Chromium from snap cannot read our files
+            attacker = ATTACKER.replace("{shown}", self._safe(response.url)).replace("{address}", escape(response.url))
         requested, deadline = 0, time.monotonic() + MAX_SECONDS
         hanging = set()  # live-update addresses that answer only when there is news, and are asked again and again
 
@@ -223,7 +221,7 @@ class _Camera:
             nonlocal requested
             request = route.request
             if framed and request.url == address:
-                return route.continue_()
+                return route.fulfill(body=attacker, content_type="text/html")
             requested += 1
             if request.method != "GET" or _risky(request.url) or self._leaves(request):
                 return route.abort()
