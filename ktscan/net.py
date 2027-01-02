@@ -27,6 +27,21 @@ class Stopped(Exception):
     pass
 
 
+class Blocked(requests.RequestException):
+    """A firewall answered instead of the site, to test whether the visitor is a real browser."""
+    def __init__(self, firewall, status):
+        super().__init__(f"The site's firewall ({firewall}) wants proof of a real browser, so KTScan cannot see the "
+                         "site. Ask the owner to allow your IP address, then scan again.")
+        self.status = status
+
+
+def firewall_in(headers):
+    """The firewall that sent these headers with a test of the visitor, or None."""
+    for name, firewall in (("x-amzn-waf-action", "AWS WAF"), ("cf-mitigated", "Cloudflare")):
+        if headers.get(name, "").strip().lower() in ("challenge", "captcha"):
+            return firewall
+
+
 @dataclass(frozen=True)
 class Target:
     scheme: str
@@ -148,6 +163,7 @@ class Client:
         self.session = session
         self.interval = 1 / rate
         self.stop = stop or threading.Event()
+        self.blocked = None  # the firewall that answered instead of the site, if one did
         self._next = 0.0
         self._http = requests.Session()
         self._http.trust_env = False  # never pick up credentials from ~/.netrc
@@ -184,6 +200,9 @@ class Client:
             except ValueError as error:  # the library also reads the redirect address, which can be malformed
                 raise requests.exceptions.InvalidURL(str(error)) from None
             self._read_body(response, 2 * wait)
+            if firewall := firewall_in(response.headers):
+                self.blocked = firewall
+                raise Blocked(firewall, response.status_code)
             response.history = history
             location = response.headers.get("Location")
             if not (response.is_redirect and location and redirects):

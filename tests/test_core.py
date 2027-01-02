@@ -11,6 +11,7 @@ import pytest
 import requests
 
 import demo_site
+from ktscan import zap
 from ktscan.checks import CHECKS, Context, crawl
 from ktscan.checks.disclosure import FILES, MAX_FOLDERS, TRACE_RE, _folders, directory_listing, exposed_files
 from ktscan.checks.headers import security_headers
@@ -18,6 +19,7 @@ from ktscan.checks.technology import LIBRARIES, MAX_ELEMENTS, technologies
 from ktscan.db import Database
 from ktscan.issues import RULES, make
 from ktscan.net import MAX_BODY, Client, OutOfScope, Session, Stopped, join, parse_target, parse_targets
+from ktscan.runner import ChecksJob, ScanError
 from ktscan.scoring import score_vector
 
 
@@ -431,3 +433,37 @@ def test_a_folder_on_two_ports_is_listed_once(serve):
     ctx = Context(Client(parse_target(url), rate=1000), found.append, lambda text: None, max_pages=1)
     directory_listing(ctx)
     assert [f.url for f in found] == [url + "static/", other + "only/"]
+
+
+@pytest.mark.parametrize("start, status, header, value, name", [
+    ("/", 202, "x-amzn-waf-action", "challenge", "AWS WAF"), ("/", 403, "CF-Mitigated", "challenge", "Cloudflare"),
+    ("/robots.txt", 405, "x-amzn-waf-action", "captcha", "AWS WAF")])
+def test_the_answers_of_a_firewall_are_not_taken_for_the_site(serve, monkeypatch, start, status, header, value, name):
+    class Guarded(Weak):
+        blocked = False
+
+        def do_GET(self):
+            Guarded.blocked |= self.path == start
+            if not self.blocked:
+                return super().do_GET()
+            self.send_response(status)
+            self.send_header(header, value)
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+    monkeypatch.setattr(zap, "scan", lambda *args: pytest.fail("attacked the firewall"))
+    found, covered = [], []
+    job = ChecksJob(1, parse_target(serve(Guarded)), Session(), 1000, take_screenshots=False, deep=True)
+    job.finding.connect(found.append)
+    job.coverage.connect(covered.append)
+    if start == "/":
+        with pytest.raises(ScanError, match=f"{name}.*allow your IP address"):
+            job.work()
+        assert not found
+        return
+    assert "firewall blocked a part" in job.work()
+    kinds = {finding.kind for finding in found}
+    assert {"csp-missing", "leaked-key", "error-trace"} <= kinds
+    assert not kinds & {"exposed-env", "exposed-git", "listing"}
+    (gap,) = [gap for gap in covered[-1]["gaps"] if "firewall" in gap]
+    assert "From “robots.txt” on" in gap and name in gap and name in covered[-1]["checks"]["Exposed files"]
+    assert covered[-1]["checks"]["Cookies"] == "Done" and name in covered[-1]["deep"]["text"]

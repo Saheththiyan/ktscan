@@ -33,7 +33,7 @@ from .checks.disclosure import COMMENT_RE, FILES, LISTING_RE, TRACE_RE, banners
 from .checks.headers import hide_cookie, security_headers, weak_cookies
 from .checks.leaked_keys import find_keys
 from .issues import COOKIES, HEADERS
-from .net import Client, OutOfScope, join, parse_target
+from .net import Blocked, Client, OutOfScope, firewall_in, join, parse_target
 
 BROWSERS = ("chromium", "google-chrome")
 SANDBOX = True
@@ -142,6 +142,8 @@ def take(ctx, findings, on_image):
                 except (Error, requests.RequestException, OutOfScope) as error:
                     ctx.check_stop()
                     image, reason = None, ctx.client.session.redact(str(error)).partition("\n")[0]
+                    if isinstance(error, Blocked):
+                        camera.blocked = error.status
                 if image:
                     on_image(finding, image)
                 elif camera.blocked:
@@ -292,7 +294,7 @@ class _Camera:
             address = "file:///clickjacking.html"  # answered below, because a Chromium from snap cannot read our files
             attacker = ATTACKER.replace("{shown}", self._safe(response.url)).replace("{address}", escape(response.url))
         requested, deadline = 0, time.monotonic() + MAX_SECONDS
-        received = []  # the status of the page, if the browser opened it itself
+        received = []  # the answer with the page, if the browser opened it itself
         hanging = set()  # live-update addresses that answer only when there is news, and are asked again and again
 
         def answer(route):
@@ -341,7 +343,7 @@ class _Camera:
             context.route("**/*", answer)
             context.route_web_socket("**/*", lambda socket: socket.close())
             page = context.new_page()
-            page.on("response", lambda answer: answer.url == response.url and received.append(answer.status))
+            page.on("response", lambda answer: answer.url == response.url and received.append(answer))
             tools = devtools.DevTools(self.browser, context, page) if frame_headers else None
             try:
                 page.goto(address, timeout=MAX_SECONDS * 1000)
@@ -349,8 +351,10 @@ class _Camera:
                 if not (warn or requested):
                     raise
             self.ctx.check_stop()
-            if received and received[0] != response.status_code:
-                self._note_block(url, received[0])
+            if received and (firewall := firewall_in(received[0].headers)):
+                raise Blocked(firewall, received[0].status)
+            if received and received[0].status != response.status_code:
+                self._note_block(url, received[0].status)
                 return None  # the site answers the browser in another way
             if not (warn or framed) and not self.ctx.client.in_scope(page.url.removeprefix("view-source:")):
                 return None

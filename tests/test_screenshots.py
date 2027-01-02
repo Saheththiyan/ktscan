@@ -156,7 +156,7 @@ def test_clickjacking_is_shown_only_if_the_browser_really_frames_the_page(serve,
     assert sum("inside a page of another site" in gap for gap in ctx.gaps) == 6 - len(images)
 
 
-@pytest.mark.parametrize("status", [403, 200])
+@pytest.mark.parametrize("status", [403, 200, 202])  # the last is the test of a firewall
 def test_a_block_page_is_never_shown_as_proof(serve, shown, status):
     """A firewall can answer every address with its own page, which has none of the headers the site lacks either."""
     class Guarded(Weak):
@@ -167,6 +167,8 @@ def test_a_block_page_is_never_shown_as_proof(serve, shown, status):
                 return super().do_GET()
             self.send_response(status)
             self.send_header("Content-Type", "text/html")
+            if status == 202:
+                self.send_header("x-amzn-waf-action", "challenge")
             self.end_headers()
             self.wfile.write(b"<h1>Access denied</h1>Please confirm that you are a human visitor.")
     found = []
@@ -179,8 +181,8 @@ def test_a_block_page_is_never_shown_as_proof(serve, shown, status):
     screenshots.take(ctx, found, lambda *shot: None)
     assert not shown, shown
     said = [gap for gap in ctx.gaps if "blocking KTScan" in gap]  # once, and only if the answer itself says so
-    assert len(said) == (status == 403)
-    assert all("answered 403" in gap and f"{len(found)} issue(s)" in gap for gap in said)
+    assert len(said) == (status != 200)
+    assert all(f"answered {status}" in gap and f"{len(found)} issue(s)" in gap for gap in said)
     assert status == 200 or not any("No screenshot" in line for line in ctx.messages)
 
 

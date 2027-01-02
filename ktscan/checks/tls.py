@@ -3,7 +3,7 @@ import ssl
 import time
 import warnings
 
-from ..net import OutOfScope
+from ..net import Blocked, OutOfScope
 
 
 def _handshake(ctx, context):
@@ -53,6 +53,8 @@ def encryption(ctx):
     if ctx.target.port == 443:
         try:
             response = ctx.client.get(f"http://{ctx.target.netloc}/", login=False, redirects=0)
+        except Blocked:
+            raise
         except (OSError, OutOfScope):
             return ctx.log("Port 80 does not answer, so there is no HTTP version to redirect.")
         if not response.headers.get("Location", "").startswith("https:") and response.status_code < 400:
