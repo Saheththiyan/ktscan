@@ -3,6 +3,7 @@
 There is no public way to do this, so it uses the inner parts of DevTools, which can change with any browser version.
 Whatever goes wrong is a DevToolsError, and the caller then takes another kind of picture."""
 import json
+import time
 from itertools import count
 
 WIDTH, HEIGHT, PANEL = 1600, 1000, 860  # of the window, and the width of DevTools in it
@@ -82,7 +83,20 @@ class DevTools:
             self.session = self.browser.send("Target.attachToTarget", {"targetId": opened, "flatten": False})["sessionId"]
         except Error as error:
             raise DevToolsError(error.message.partition("\n")[0]) from None
+        self._wait_until_loaded()
         self._run(OPEN, PANEL=PANEL)
+
+    def _wait_until_loaded(self):
+        """On a slow computer the window is still empty at first, and nothing of DevTools can be loaded there."""
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            try:
+                if self._run("return location.protocol;") == "devtools:":
+                    return
+            except DevToolsError:  # the empty page was replaced before it could answer
+                pass
+            self.page.wait_for_timeout(50)
+        raise DevToolsError("DevTools did not open")
 
     def headers(self, url):
         """The request and response headers of the page as DevTools has them, in the order in which it lists them."""

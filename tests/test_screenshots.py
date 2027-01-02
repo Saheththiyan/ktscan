@@ -156,6 +156,47 @@ def test_clickjacking_is_shown_only_if_the_browser_really_frames_the_page(serve,
     assert sum("inside a page of another site" in gap for gap in ctx.gaps) == 6 - len(images)
 
 
+@pytest.mark.parametrize("status", [403, 200, 202])  # the last is the test of a firewall
+def test_a_block_page_is_never_shown_as_proof(serve, shown, status):
+    """A firewall can answer every address with its own page, which has none of the headers the site lacks either."""
+    class Guarded(Weak):
+        blocked = False
+
+        def do_GET(self):
+            if not self.blocked:
+                return super().do_GET()
+            self.send_response(status)
+            self.send_header("Content-Type", "text/html")
+            if status == 202:
+                self.send_header("x-amzn-waf-action", "challenge")
+            self.end_headers()
+            self.wfile.write(b"<h1>Access denied</h1>Please confirm that you are a human visitor.")
+    found = []
+    ctx = context(serve(Guarded), found=found)
+    for _, check in CHECKS:
+        check(ctx)
+    assert {"csp-missing", "clickjacking", "exposed-env", "banner", "cors-credentials"} <= {f.kind for f in found}
+    found.append(make("found-path", ctx.target.url + "old", f"GET {ctx.target.url}old answered 500 with 9 bytes.", "test"))
+    Guarded.blocked = True
+    screenshots.take(ctx, found, lambda *shot: None)
+    assert not shown, shown
+    said = [gap for gap in ctx.gaps if "blocking KTScan" in gap]  # once, and only if the answer itself says so
+    assert len(said) == (status != 200)
+    assert all(f"answered {status}" in gap and f"{len(found)} issue(s)" in gap for gap in said)
+    assert status == 200 or not any("No screenshot" in line for line in ctx.messages)
+
+
+def test_a_site_that_always_refused_is_not_said_to_block(serve, shown):
+    class Refusing(Weak):
+        def send_response(self, *args):
+            super().send_response(403)
+    found = []
+    ctx = context(serve(Refusing), found=found)
+    dict(CHECKS)["Security headers"](ctx)
+    screenshots.take(ctx, found[:1], lambda *shot: None)
+    assert len(shown) == 1 and not ctx.gaps
+
+
 def test_bad_certificate(serve, certificate, shown):
     url = serve(Weak, certificate)
     ctx, images = context(url), []
@@ -194,8 +235,25 @@ def test_headers_are_shown_in_devtools(serve, monkeypatch):
     assert [width for width, _ in take()] == [1280] * 3 and "headers as a table" in ctx.messages[0]
 
 
+def test_devtools_that_opens_slowly_is_waited_for(serve, monkeypatch):
+    ctx, sizes, run, asked = context(serve(Weak)), [], devtools.DevTools._run, []
+
+    def slow(self, code, **values):
+        asked.append(code)
+        if len(asked) == 1:
+            raise devtools.DevToolsError("No answer")  # the empty page was just replaced
+        if len(asked) < 5:  # still empty, so there is nothing to load
+            code = code.replace("location.protocol", "'about:'").replace("await load(", "await import('./' + ")
+            assert "import(" not in code, "used before it had loaded"
+        return run(self, code, **values)
+    monkeypatch.setattr(devtools.DevTools, "_run", slow)
+    screenshots.take(ctx, [make("csp-missing", ctx.target.url, "x", "test")],
+                     lambda _, image: sizes.append(QImage.fromData(image).width()))
+    assert sizes == [devtools.WIDTH] and not ctx.messages
+
+
 @pytest.mark.parametrize("secure", [False, True])
-@pytest.mark.parametrize("kind", ["no-https", "referrer-missing"])  # the second opens DevTools
+@pytest.mark.parametrize("kind", ["found-path", "referrer-missing"])  # the second opens DevTools
 def test_browser_loads_outside_content_but_cannot_go_around_the_app(serve, certificate, secure, kind):
     """A hostile page tries every way out. Only plain content may be fetched, without the login."""
     hits = []
@@ -240,7 +298,7 @@ def test_browser_loads_outside_content_but_cannot_go_around_the_app(serve, certi
             self.send_header("Content-Type", "text/html")
             self.end_headers()
             self.wfile.write(f"""<link rel=stylesheet href=/reset.css><link rel=preconnect href="{out}">
-                <img src="{cdn}moved"><iframe src="{cdn}frame"></iframe><p>{'mysessionsecret' if kind == 'no-https' else ''}</p>
+                <img src="{cdn}moved"><iframe src="{cdn}frame"></iframe><p>{'mysessionsecret' if kind == 'found-path' else ''}</p>
                 <script>
                 //# sourceMappingURL=/map
                 </script><script>

@@ -12,7 +12,7 @@ from .checks import CHECKS, Context
 from .documents import DocumentError
 from .issues import EXPOSED
 from .lookup import Lookup
-from .net import Client, OutOfScope, Stopped, join
+from .net import Blocked, Client, OutOfScope, Stopped, join
 
 
 class Job(QObject):
@@ -67,6 +67,8 @@ class ScanError(Exception):
 
 
 def explain(error):
+    if isinstance(error, Blocked):
+        return str(error)
     if isinstance(error, requests.exceptions.ConnectTimeout):
         return "The site did not answer in time."
     if isinstance(error, requests.exceptions.SSLError):
@@ -160,7 +162,7 @@ class ChecksJob(ThreadJob):
     def _run_checks(self, ctx, found, checks, runs):
         session = self.client.session
         self.progress.emit(0, len(CHECKS), "Connecting")
-        home = connect(ctx)
+        home, blocked = connect(ctx), False
         for number, (label, check) in enumerate(CHECKS):
             self.progress.emit(number, len(CHECKS), label)
             self.log.emit(f"{label}…")
@@ -170,6 +172,12 @@ class ChecksJob(ThreadJob):
             except (requests.RequestException, OutOfScope, OSError) as error:
                 checks[label] = f"Could not finish: {session.redact(str(error))[:200]}"
                 self.log.emit(f"{label} could not finish: {session.redact(str(error))}")
+            finally:  # also if it was stopped
+                if self.client.blocked and not blocked:
+                    blocked = True
+                    ctx.gap(f"From “{label}” on, the site's firewall ({self.client.blocked}) answered instead of the "
+                            "site, so the checks may have missed something. Ask the owner of the site to allow the IP "
+                            "address of the scan, then scan again.")
         message = self._session_after(ctx, home)
         if self.take_screenshots:  # before the tools and the deep scan, which can get blocked or leave test data
             self.progress.emit(len(CHECKS), len(CHECKS), "Taking screenshots")
@@ -190,6 +198,8 @@ class ChecksJob(ThreadJob):
             self._deep_scan(ctx)
         if (self.extra or self.deep) and message == "Finished.":  # they can end the login too
             message = self._session_after(ctx, home)
+        if self.client.blocked and message == "Finished.":
+            message = "Finished, but the site's firewall blocked a part of the scan. Results may be incomplete."
         self.progress.emit(len(CHECKS), len(CHECKS), "Finished")
         return message  # what each tool found is in the log and on the Tools page
 
@@ -222,6 +232,7 @@ class ChecksJob(ThreadJob):
         self.progress.emit(0, 100, "Deep scan: starting OWASP ZAP")
         self.log.emit("Deep scan with OWASP ZAP…")
         try:
+            self.client.get(self.client.target.url)  # or ZAP would report on the answers of a firewall
             text = zap.scan(ctx, self.rate, lambda stage, done: self.progress.emit(done, 100, f"Deep scan: {stage}"))
             self.deep_result = {"done": True, "text": text}
         except Stopped:
